@@ -45,14 +45,23 @@ nav a[aria-current=page]{color:var(--ink);border-color:var(--blue)}
 <label class="small">Project <select id="proj" aria-label="Project"></select></label></div></header>
 <div class="line" aria-hidden="true"></div>
 <nav><div class="wrap">
-<a href="#dashboard">Portfolio</a><a href="#upload">Projects &amp; upload</a><a href="#analysis">MPTR analysis</a><a href="#history">History</a><a href="#rules">Thresholds</a>
+<a href="#dashboard">Portfolio</a><a href="#upload">Projects &amp; upload</a><a href="#analysis">MPTR analysis</a><a href="#history">History</a><a href="#schedule">P6 schedule</a><a href="#rules">Thresholds</a>
 </div></nav>
 <div id="status" class="band" style="padding-block:0"><div class="wrap"><p class="note small" id="statusmsg">Loading…</p></div></div>
 
 <style>
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:14px;overflow:hidden;margin:16px 0}
-.kpis div{background:var(--bg);padding:14px 16px}.kpis b{display:block;font-size:clamp(26px,3.2vw,38px);font-weight:800;line-height:1.05}.kpis span{font-size:14px;color:var(--mute)}.kpis .late{color:var(--red)}.kpis .ok{color:var(--green)}
+.kpis div{background:var(--bg);padding:14px 16px}.kpis b{display:block;font-size:clamp(26px,3.2vw,38px);font-weight:800;line-height:1.05}.kpis span{font-size:14px;color:var(--mute)}.kpis .late{color:var(--red)}.kpis .rag{font-size:20px;padding:4px 16px}.kpis .ok{color:var(--green)}
 .ragbar{display:flex;height:34px;border-radius:10px;overflow:hidden;margin:8px 0 4px}.ragbar i{display:flex;align-items:center;justify-content:center;color:#111;font-style:normal;font-weight:700;font-size:14px}
+.sh{margin:22px 0 6px;font-size:18px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+button.lnk{min-height:32px;padding:0 10px;border:1.5px solid var(--line);border-radius:8px;font-size:14px}
+.compact td,.compact th{white-space:nowrap}.compact td:first-child{white-space:normal;min-width:180px}
+.cm{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:10px 0}.cm.off{opacity:.55}.cmh{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px}.cmh select{min-height:34px}
+.cm textarea{width:100%;box-sizing:border-box;font:inherit;font-size:15px;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);margin-top:4px}
+.pline{margin:20px 0 6px;padding:12px 16px;background:var(--panel);border-radius:12px}
+.causes{margin:4px 0;padding-left:22px}.causes li{margin:6px 0}
+.alerts{list-style:none;margin:4px 0 8px;padding:0}.alerts li{padding:10px 0;border-bottom:1px solid var(--line)}.alerts .rag{margin-right:6px}.alerts .lnk{margin-left:6px}
+.mschoose{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:4px 16px}.mschoose label{padding:6px 0}
 .tabs{display:flex;gap:6px;flex-wrap:wrap;margin:14px 0}.tabs button{border-width:1.5px;border-color:var(--line);font-weight:600}.tabs button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .wf{display:grid;grid-template-columns:minmax(120px,32%) 1fr;gap:4px 10px;align-items:center;font-size:14px;margin:10px 0}
 .wf .tr{position:relative;height:24px;background:var(--panel);border-radius:4px}.wf .b{position:absolute;top:3px;bottom:3px;border-radius:3px;min-width:4px}
@@ -75,6 +84,7 @@ dialog{border:0;border-radius:16px;padding:20px;max-width:560px;background:var(-
 </div></section>
 <section id="v-analysis" class="band" hidden><div class="wrap" id="ana"></div></section>
 <section id="v-history" class="band" hidden><div class="wrap" id="hist"></div></section>
+<section id="v-schedule" class="band" hidden><div class="wrap" id="sch"></div></section>
 <section id="v-rules" class="band" hidden><div class="wrap">
 <h2>Rating thresholds</h2><p class="mute">Changes apply to every project and every stored report at once.</p>
 <form id="setform"></form>
@@ -773,6 +783,503 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
 
 </script>
 <script>
+/* Primavera P6 XER core: reader, monthly comparison, quality checks, milestone history.
+   Port of the Python app (xer.py, xer_analysis.py, xer_export.headline). Date-times are whole minutes since
+   1970-01-01 (no time zone); day comparisons use whole days. Runs in the browser and in Node. */
+(function (root) {
+  "use strict";
+  const MIN_DAY = 1440, MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const nn = v => v !== null && v !== undefined && !(typeof v === "number" && isNaN(v));
+  const day = t => nn(t) ? Math.floor(t / MIN_DAY) : null;
+  const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+  const stable = (arr, f) => arr.map((v, i) => [v, i]).sort((A, B) => f(A[0], B[0]) || A[1] - B[1]).map(x => x[0]);
+  function rnd1(x) { if (!nn(x)) return null; const v = x * 10, f = Math.floor(v); let r = v - f === 0.5 ? (f % 2 === 0 ? f : f + 1) : Math.round(v); return r / 10; }  // numpy-style
+  const pyRound1 = x => Number(x.toFixed(1)), pyRound2 = x => Number(x.toFixed(2));
+  const g = v => String(Number(v));                                   // Python {:g} for our values
+  const sg = v => (v > 0 ? "+" : "") + g(v);                          // {:+g}
+  const sd = v => (v >= 0 ? "+" : "") + v;                            // {:+d}
+  function fmtT(t) { if (!nn(t)) return "—"; const x = new Date(t * 60000); return String(x.getUTCDate()).padStart(2, "0") + "-" + MON[x.getUTCMonth()] + "-" + String(x.getUTCFullYear()).slice(2); }
+  const fmtd = t => nn(t) ? fmtT(t) : "";
+  function ts(s) { const m = /^(\d{4})-(\d{2})-(\d{2})(?: (\d{2}):(\d{2}))?/.exec(s || ""); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0)) / 60000 : null; }
+  const num = s => { if (s === "" || s == null) return null; const n = Number(s); return isNaN(n) ? null : n; };
+
+  const MILESTONE_TYPES = new Set(["TT_Mile", "TT_FinMile"]);
+  const STATUS = { TK_NotStart: "Not started", TK_Active: "In progress", TK_Complete: "Complete" };
+  const REL_TYPES = { PR_FS: "FS", PR_SS: "SS", PR_FF: "FF", PR_SF: "SF" };
+  const CONSTRAINTS = { CS_MSO: "Must start on", CS_MSOA: "Start on or after", CS_MSOB: "Start on or before", CS_MEO: "Must finish on", CS_MEOA: "Finish on or after",
+    CS_MEOB: "Finish on or before", CS_ALAP: "As late as possible", CS_MANDSTART: "Mandatory start", CS_MANDFIN: "Mandatory finish" };
+  const HARD = new Set(["CS_MSO", "CS_MEO", "CS_MANDSTART", "CS_MANDFIN", "CS_MSOB", "CS_MEOB"]);
+  const XER_DEFAULTS = { xer_amber_days: 1, xer_red_days: 14, xer_float_drop_days: 10, xer_long_duration_days: 44, xer_high_float_days: 44, xer_quality_pct: 5, xer_top_slips: 10, xer_near_critical_days: 10, xer_wd_engineering: 5, xer_wd_procurement: 7, xer_wd_construction: 6 };
+  const XER_LABELS = {
+    xer_amber_days: "Schedule: Amber if a milestone / completion is later than the active baseline by at least (days)",
+    xer_red_days: "Schedule: Red if a milestone / completion is later than the active baseline by more than (days)",
+    xer_float_drop_days: "Schedule: float erosion = total float lost in one month of at least (working days)",
+    xer_long_duration_days: "Schedule quality: flag remaining activities longer than (working days)",
+    xer_high_float_days: "Schedule quality: flag total float above (working days)",
+    xer_quality_pct: "Schedule quality: Fail when more than this % of activities/relationships break a rule",
+    xer_top_slips: "Schedule: slipped activities listed per phase",
+    xer_near_critical_days: "Schedule: near-critical = total float up to (working days)",
+    xer_wd_engineering: "Calendars: working days per week expected for Engineering",
+    xer_wd_procurement: "Calendars: working days per week expected for Procurement",
+    xer_wd_construction: "Calendars: working days per week expected for Construction" };
+  class XERError extends Error {}
+
+  function decode(bytes) {
+    try { return new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch (e) {}
+    try { return new TextDecoder("windows-1252").decode(bytes); } catch (e) { return new TextDecoder("latin1").decode(bytes); }
+  }
+  function readTables(text) {
+    const t = {}; let cur = null;
+    for (let line of text.split("\n")) {
+      line = line.replace(/\r$/, "");
+      if (line.startsWith("%T\t")) { cur = line.slice(3).trim(); t[cur] = { cols: [], rows: [] }; }
+      else if (line.startsWith("%F\t") && cur) t[cur].cols.push(...line.slice(3).split("\t"));
+      else if (line.startsWith("%R\t") && cur) { const c = t[cur].cols, v = line.slice(3).split("\t"); const o = {}; c.forEach((k, i) => o[k] = v[i] ?? ""); t[cur].rows.push(o); }
+    }
+    return t;
+  }
+  function holidayYears(cd) {
+    const ys = new Set(); const re = /\(d\|(\d{5})\)\s*\(([^()]*(?:\([^()]*\)[^()]*)*)\)/g;
+    for (const m of (cd || "").matchAll(re)) { if (m[2].includes("s|")) continue; ys.add(new Date(Date.UTC(1899, 11, 30) + (+m[1]) * 86400000).getUTCFullYear()); }
+    return [...ys].sort((a, b) => a - b);
+  }
+  const WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  function weekDays(cd) {           // P6 DaysOfWeek: 1 = Sunday … 7 = Saturday; a day works if it has time ranges
+    cd = cd || ""; const i = cd.indexOf("DaysOfWeek"); if (i < 0) return null; let j = cd.indexOf("Exceptions", i); if (j < 0) j = cd.indexOf("VIEW", i); const w = cd.slice(i, j < 0 ? undefined : j);
+    const pos = [1, 2, 3, 4, 5, 6, 7].map(n => w.indexOf("(0||" + n + "()(")); if (pos.some(x => x < 0)) return null;
+    return pos.map((p, k) => /[sf]\|\d/.test(w.slice(p + 8, k < 6 ? pos[k + 1] : undefined)) ? 1 : 0);
+  }
+  function exceptSig(cd) { cd = cd || ""; const i = cd.indexOf("Exceptions"); if (i < 0) return "0"; const s = cd.slice(i).replace(/\s+/g, ""); let h = 0; for (let k = 0; k < s.length; k++) h = (h * 31 + s.charCodeAt(k)) | 0; return (s.match(/\(d\|/g) || []).length + ":" + (h >>> 0).toString(36); }
+  function nice(s) { s = String(s).replace(/\s+/g, " ").trim(); if (s.toUpperCase() !== s) return s; return s.split(" ").map(w => w.length <= 2 ? w : w.toLowerCase().replace(/(^|[^a-z])([a-z])/g, (m, p, c) => p + c.toUpperCase())).join(" "); }
+
+  async function sha256(bytes) {
+    if (root.crypto && root.crypto.subtle) { const h = await root.crypto.subtle.digest("SHA-256", bytes); return [...new Uint8Array(h)].map(b => b.toString(16).padStart(2, "0")).join(""); }
+    return require("crypto").createHash("sha256").update(Buffer.from(bytes)).digest("hex");
+  }
+
+  async function parseXER(bytes, fileName) {
+    const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    const issues = []; const issue = (severity, category, message, where = "") => issues.push({ severity, category, where, message });
+    if (String.fromCharCode(...u8.slice(0, 6)) !== "ERMHDR") throw new XERError("This is not a Primavera P6 XER file (it does not start with 'ERMHDR'). Export the schedule from P6 as XER and upload it again.");
+    const text = decode(u8); const t = readTables(text);
+    for (const need of ["PROJECT", "TASK", "TASKPRED", "PROJWBS", "CALENDAR"]) if (!t[need] || !t[need].rows.length) throw new XERError("The XER file has no " + need + " table, so the schedule cannot be read.");
+    const hdr = decode(u8.slice(0, 400)).split(/\r?\n/)[0].split("\t");
+    const proj = t.PROJECT.rows;
+    if (proj.length > 1) issue("warning", "Structure", "The file holds " + proj.length + " projects; only the first one (" + proj[0].proj_short_name + ") is read.");
+    const p = proj[0], pid = p.proj_id;
+    const dataDate = ts(p.last_recalc_date || "");
+    if (!nn(dataDate)) issue("error", "Data date", "The schedule has no data date (last recalculation date).");
+    const cal = t.CALENDAR.rows.map(c => ({ id: c.clndr_id, name: c.clndr_name, hr: num(c.day_hr_cnt) || 8, years: holidayYears(c.clndr_data), wk: weekDays(c.clndr_data), sig: exceptSig(c.clndr_data) }));
+    const calHr = {}, calName = {}; cal.forEach(c => { calHr[c.id] = c.hr; calName[c.id] = c.name; });
+    const w = t.PROJWBS.rows.filter(r => !("proj_id" in r) || r.proj_id === pid);
+    const parent = {}, name = {}; w.forEach(r => { parent[r.wbs_id] = r.parent_wbs_id; name[r.wbs_id] = r.wbs_name; });
+    const rootIds = new Set(w.filter(r => r.proj_node_flag === "Y").map(r => r.wbs_id));
+    const projectTitle = rootIds.size ? (name[[...rootIds][0]] || "") : "";
+    const wbsPath = {}, wbsPhase = {};
+    for (const r of w) { const ch = [], seen = new Set(); let id = r.wbs_id;
+      while (id in name && !rootIds.has(id) && !seen.has(id)) { seen.add(id); ch.push(id); id = parent[id]; }
+      ch.reverse(); wbsPath[r.wbs_id] = ch.map(x => name[x]).join(" / "); wbsPhase[r.wbs_id] = ch.length ? nice(name[ch[0]]) : "Project"; }
+    const tk = t.TASK.rows.filter(r => !("proj_id" in r) || r.proj_id === pid);
+    const critType = p.critical_path_type || "CT_TotFloat"; let thr = num(p.critical_drtn_hr_cnt || "0"); thr = nn(thr) ? thr : 0;
+    let acts = tk.map(r => {
+      const hr = calHr[r.clndr_id] ?? 8; const tfh = num(r.total_float_hr_cnt);
+      const a = { task_id: r.task_id, code: r.task_code.trim(), name: r.task_name.trim(), milestone: MILESTONE_TYPES.has(r.task_type), status: STATUS[r.status_code] || r.status_code,
+        wbs: wbsPath[r.wbs_id] ?? "", phase: wbsPhase[r.wbs_id] ?? "Project", calendar: calName[r.clndr_id] ?? "(unknown calendar)",
+        orig_dur: nn(num(r.target_drtn_hr_cnt)) ? rnd1(num(r.target_drtn_hr_cnt) / hr) : null, rem_dur: nn(num(r.remain_drtn_hr_cnt)) ? rnd1(num(r.remain_drtn_hr_cnt) / hr) : null,
+        act_start: ts(r.act_start_date), act_finish: ts(r.act_end_date), early_start: ts(r.early_start_date), early_finish: ts(r.early_end_date),
+        total_float: nn(tfh) ? rnd1(tfh / hr) : null, pct: num(r.phys_complete_pct) ?? 0,
+        cstr_type: r.cstr_type || "", cstr_date: ts(r.cstr_date), cstr_type2: r.cstr_type2 || "", cstr_date2: ts(r.cstr_date2) };
+      a.complete = a.status === "Complete"; a.started = a.status === "In progress" || a.complete;
+      a.start = nn(a.act_start) ? a.act_start : a.early_start; a.finish = nn(a.act_finish) ? a.act_finish : a.early_finish;
+      a.constraint = CONSTRAINTS[a.cstr_type] ?? a.cstr_type;
+      a.critical = critType === "CT_DrivPath" ? (r.driving_path_flag === "Y" && !a.complete) : (nn(tfh) && tfh <= thr && !a.complete);
+      return a; });
+    const critRule = critType === "CT_DrivPath" ? "longest path (driving path flag)" : "total float ≤ " + g(thr) + " h";
+    const seenC = new Set(), dup = []; acts = acts.filter(a => { if (seenC.has(a.code)) { dup.push(a.code); return false; } seenC.add(a.code); return true; });
+    if (dup.length) issue("warning", "Structure", dup.length + " Activity ID(s) appear more than once (e.g. " + dup.slice(0, 3).join(", ") + "); only the first is used for comparisons.");
+    const codeOf = {}, hrOf = {}; tk.forEach(r => { codeOf[r.task_id] = r.task_code.trim(); hrOf[r.task_id] = calHr[r.clndr_id] ?? 8; });
+    let ext = 0; const rels = [], rk = new Set();
+    for (const r of t.TASKPRED.rows) {
+      const pr = codeOf[r.pred_task_id], sc = codeOf[r.task_id]; if (pr === undefined || sc === undefined) { ext++; continue; }
+      const type = REL_TYPES[r.pred_type] || r.pred_type; const k = pr + "\u0000" + sc + "\u0000" + type; if (rk.has(k)) continue; rk.add(k);
+      rels.push({ pred: pr, succ: sc, type, lag: rnd1((num(r.lag_hr_cnt) || 0) / (hrOf[r.pred_task_id] ?? 8)) + 0 });
+    }
+    if (ext) issue("info", "Structure", ext + " relationship(s) link to activities in another project; they are ignored.");
+    const used = {}; acts.forEach(a => used[a.calendar] = (used[a.calendar] || 0) + 1);
+    const fins = acts.map(a => a.finish).filter(nn); const endY = fins.length ? new Date(Math.max(...fins) * 60000).getUTCFullYear() : null;
+    const startY = nn(dataDate) ? new Date(dataDate * 60000).getUTCFullYear() : null;
+    const calendars = stable(cal.map(c => { const miss = []; if (startY && endY) for (let y = startY; y <= endY; y++) if (!c.years.includes(y)) miss.push(y);
+      return { calendar: c.name, hours_per_day: c.hr, activities: used[c.name] || 0, holidays_defined_up_to: c.years.length ? Math.max(...c.years) : null, years_without_holidays: miss.join(", "),
+        work_days: c.wk ? c.wk.reduce((t, v) => t + v, 0) : null, working_week: c.wk ? WD.filter((d, k) => c.wk[k]).join(" ") : "", holiday_years: c.years.join(","), sig: c.sig }; }),
+      (a, b) => b.activities - a.activities);
+    const so = t.SCHEDOPTIONS && t.SCHEDOPTIONS.rows[0];
+    const meta = { project_id_text: p.proj_short_name || "", project_title: projectTitle, planned_start: day(ts(p.plan_start_date)), scheduled_finish: day(ts(p.scd_end_date)),
+      exported_on: hdr[2] || "", exported_by: hdr[5] || "", p6_version: hdr[1] || "", critical_rule: critRule, activities: acts.length, relationships: rels.length,
+      milestones: acts.filter(a => a.milestone).length, retained_logic: so ? (so.sched_retained_logic || "") : "" };
+    return { file_name: fileName, file_hash: await sha256(u8), data_date: day(dataDate), meta, activities: acts.map(({ task_id, ...a }) => a), relations: rels, calendars, issues };
+  }
+
+  // compact storage form: column arrays
+  function pack(s) {
+    const cols = Object.keys(s.activities[0] || {});
+    return { v: 1, file_name: s.file_name, file_hash: s.file_hash, data_date: s.data_date, meta: s.meta, calendars: s.calendars, issues: s.issues,
+      ac: cols, ar: s.activities.map(a => cols.map(c => a[c])), rr: s.relations.map(r => [r.pred, r.succ, r.type, r.lag]) };
+  }
+  function unpack(p) {
+    return { file_name: p.file_name, file_hash: p.file_hash, data_date: p.data_date, meta: p.meta, calendars: p.calendars, issues: p.issues,
+      activities: p.ar.map(r => { const o = {}; p.ac.forEach((c, i) => o[c] = r[i]); return o; }), relations: p.rr.map(r => ({ pred: r[0], succ: r[1], type: r[2], lag: r[3] })) };
+  }
+  const byCode = s => { if (!s._idx) { const m = new Map(); s.activities.forEach(a => m.set(a.code, a)); Object.defineProperty(s, "_idx", { value: m, enumerable: false }); } return s._idx; };
+
+  function findCompletion(acts) {
+    if (acts.some(a => a.code === "M130")) return "M130";
+    const m = acts.find(a => a.milestone && /on[\s-]?stream/i.test(a.name)); if (m) return m.code;
+    let best = null; for (const a of acts) if (nn(a.finish) && (best === null || a.finish > best.finish)) best = a;
+    return best ? best.code : null;
+  }
+  const keyMilestones = acts => acts.filter(a => a.milestone && (/milestone/i.test(a.wbs || "") || /^M\d/.test(a.code)));
+  const dd = (a, b) => (nn(a) && nn(b)) ? day(a) - day(b) : null;
+  function ragOf(v, s) { if (!nn(v)) return "Grey"; if (v > s.xer_red_days) return "Red"; if (v >= s.xer_amber_days) return "Amber"; return "Green"; }
+
+  function analyseUpdate(cur, activeBl, originalBl, previous, blInfo, settings) {
+    const s = { ...XER_DEFAULTS, ...(settings || {}) }; const D = cur.data_date; const Dm = D * MIN_DAY;
+    const B = byCode(activeBl), O = byCode(originalBl), P = previous ? byCode(previous) : null;
+    const a = cur.activities.map(x => { const b = B.get(x.code), o = O.get(x.code), pv = P ? P.get(x.code) : null;
+      const r = { ...x, bl_start: b ? b.start : null, bl_finish: b ? b.finish : null, bl_dur: b ? b.orig_dur : null, ob_finish: o ? o.finish : null, in_baseline: !!b,
+        prev_finish: pv ? pv.finish : null, prev_float: pv ? pv.total_float : null, prev_critical: pv ? pv.critical : null, prev_status: pv ? pv.status : null };
+      r.var_bl = dd(r.finish, r.bl_finish); r.var_ob = dd(r.finish, r.ob_finish); r.var_prev = dd(r.finish, r.prev_finish); r.start_var_bl = dd(r.start, r.bl_start);
+      r.float_change = nn(r.total_float) && nn(r.prev_float) ? rnd1(r.total_float - r.prev_float) : null; return r; });
+    const comp = findCompletion(a);
+    let km = keyMilestones(a); if (comp && !km.some(x => x.code === comp)) km = km.concat(a.filter(x => x.code === comp));
+    let ms = km.map(x => ({ ...x, rag: ragOf(x.var_bl, s), is_completion: x.code === comp }));
+    ms = stable(ms, (x, y) => (nn(x.bl_finish) ? 0 : 1) - (nn(y.bl_finish) ? 0 : 1) || (x.bl_finish ?? 0) - (y.bl_finish ?? 0) || cmp(x.code, y.code));
+    let completion = {};
+    if (comp) { const c = a.find(x => x.code === comp);
+      completion = { code: comp, name: c.name, forecast: c.finish, complete: c.complete, active_baseline: c.bl_finish, original_baseline: c.ob_finish, previous: c.prev_finish,
+        var_bl: c.var_bl, var_ob: c.var_ob, var_prev: c.var_prev, total_float: c.total_float, rag: ragOf(c.var_bl, s) }; }
+    const open = a.filter(x => !x.complete);
+    const joined = previous ? open.filter(x => x.critical && x.prev_critical === false) : [];
+    const left = previous ? a.filter(x => !x.critical && x.prev_critical === true && !x.complete) : [];
+    const cp = stable(open.filter(x => x.critical), (x, y) => (x.start ?? 0) - (y.start ?? 0) || (x.finish ?? 0) - (y.finish ?? 0))
+      .map(x => ({ ...x, new_on_critical_path: previous ? x.prev_critical === false : false }));
+    const erosion = stable(open.filter(x => nn(x.float_change) && x.float_change <= -s.xer_float_drop_days), (x, y) => x.float_change - y.float_change);
+    const negative = stable(open.filter(x => nn(x.total_float) && x.total_float < 0), (x, y) => x.total_float - y.total_float);
+    const sl = stable(a.filter(x => (x.var_bl || 0) > 0), (x, y) => y.var_bl - x.var_bl);
+    const cnt = {}; const slipsRaw = sl.filter(x => (cnt[x.phase] = (cnt[x.phase] || 0) + 1) <= s.xer_top_slips);
+    const order = []; stable(a, (x, y) => (nn(x.bl_start) ? 0 : 1) - (nn(y.bl_start) ? 0 : 1) || (x.bl_start ?? 0) - (y.bl_start ?? 0)).forEach(x => { if (!order.includes(x.phase)) order.push(x.phase); });
+    const slips = stable(slipsRaw, (x, y) => order.indexOf(x.phase) - order.indexOf(y.phase) || y.var_bl - x.var_bl);
+    const ref = previous || activeBl; const logic = logicChanges(ref, cur);
+    const logicBasis = previous ? "previous monthly update" : "active baseline (first update after it)";
+    const [progress, byPhase] = progressOf(a, activeBl, Dm);
+    const di = [];
+    for (const r of a) {
+      const row = (what, d) => di.push({ code: r.code, name: r.name, phase: r.phase, issue: what, date: d });
+      if (nn(r.act_start) && day(r.act_start) > D) row("Actual start after the data date", r.act_start);
+      if (nn(r.act_finish) && day(r.act_finish) > D) row("Actual finish after the data date", r.act_finish);
+      if (!r.started && nn(r.early_start) && day(r.early_start) < D) row("Not started but forecast start is before the data date", r.early_start);
+      if (!r.complete && nn(r.early_finish) && day(r.early_finish) < D) row("Not finished but forecast finish is before the data date", r.early_finish);
+    }
+    const [quality, detail] = qualityChecks(cur, s);
+    const k = { data_date: D, activities: a.length, open: open.length, complete: a.length - open.length, in_progress: a.filter(x => x.status === "In progress").length,
+      critical: open.filter(x => x.critical).length, negative_float: negative.length, float_erosion: erosion.length, slipped: a.filter(x => (x.var_bl || 0) > 0).length,
+      milestones_red: ms.filter(x => x.rag === "Red").length, milestones_amber: ms.filter(x => x.rag === "Amber").length, logic_changes: logic.length,
+      quality_fail: quality.filter(q => q.result === "Fail").length, quality_warning: quality.filter(q => q.result === "Warning").length, overall: completion.rag || "Grey" };
+    for (const kk in progress) k["progress_" + kk] = progress[kk];
+    const out = { current: cur, active_bl: activeBl, original_bl: originalBl, previous, bl_info: blInfo, acts: a, milestones: ms, completion, critical_path: cp,
+      critical_joined: joined, critical_left: left, float_erosion: erosion, negative_float: negative, slips, logic, logic_basis: logicBasis,
+      progress, progress_by_phase: byPhase, date_issues: di, quality, quality_detail: detail, kpis: k, settings: s };
+    Object.assign(out, insights(out, s)); return out;
+  }
+
+  /* ---- deeper monthly insights: driving path to the completion, causes, smart alerts ---- */
+  const famOf = ph => /engineer/i.test(ph || "") ? "Engineering" : /procure/i.test(ph || "") ? "Procurement" : /construct/i.test(ph || "") ? "Construction" : null;
+  function insights(x, s) {
+    const cur = x.current, prev = x.previous; const A = new Map(); x.acts.forEach(r => A.set(r.code, r));
+    const P = prev ? byCode(prev) : null; const near = s.xer_near_critical_days;
+    const calWd = {}; cur.calendars.forEach(c => calWd[c.calendar] = c.work_days || 5);
+    const preds = new Map(), succs = new Map();
+    for (const r of cur.relations) { if (!preds.has(r.succ)) preds.set(r.succ, []); preds.get(r.succ).push(r); if (!succs.has(r.pred)) succs.set(r.pred, []); succs.get(r.pred).push(r); }
+    const basis = prev ? "var_prev" : "var_bl", basisTxt = prev ? "since last month" : "vs the active baseline";
+    const comp = x.completion.code ? A.get(x.completion.code) : null;
+    // driving predecessor: the open predecessor whose logic leaves the smallest gap to the activity's date
+    function driver(c) {
+      let best = null;
+      for (const r of preds.get(c.code) || []) { const p = A.get(r.pred); if (!p || p.complete) continue;
+        const L = (r.lag || 0) * MIN_DAY * 7 / (calWd[p.calendar] || 5);
+        const implied = (r.type === "SS" || r.type === "SF" ? p.start : p.finish) + L, target = r.type === "FF" || r.type === "SF" ? c.finish : c.start;
+        if (!nn(implied) || !nn(target)) continue; const gap = target - implied;
+        if (gap >= -MIN_DAY && (!best || gap < best.gap)) best = { rel: r, p, gap }; }
+      return best && best.gap <= 4 * MIN_DAY ? best : null;
+    }
+    const path = []; const why = { end: "" };
+    if (comp && !comp.complete) { let c = comp; const seen = new Set();
+      while (c && !seen.has(c.code) && path.length < 3000) { seen.add(c.code); const d = c.started ? null : driver(c); path.unshift({ ...c, via: d ? d.rel : null });
+        if (!d) { why.end = c.started ? "in progress" : nn(c.start) && day(c.start) - cur.data_date <= 3 ? "data date" : (preds.get(c.code) || []).some(r => A.get(r.pred) && !A.get(r.pred).complete) ? "not driven by its predecessors (constraint or gap)" : "no open predecessor"; break; } c = d.p; } }
+    // delay introduced by each activity on the path
+    const logicKey = new Map(); x.logic.forEach(r => { if (/^Relationship|^Lag/.test(r.change)) logicKey.set((r.detail || "").replace("predecessor ", "") + "\u0000" + r.activity, r); });
+    const durChg = new Map(); x.logic.filter(r => r.change === "Original duration changed").forEach(r => durChg.set(r.activity, r));
+    path.forEach((a, i) => { const own = a[basis]; const up = i ? path[i - 1][basis] : 0; a.introduced = nn(own) ? own - (nn(up) ? up : 0) : null;
+      a.link_change = a.via ? logicKey.get(a.via.pred + "\u0000" + a.code) || null : null; a.dur_change = durChg.get(a.code) || null; });
+    const causes = stable(path.filter(a => (a.introduced || 0) >= 2), (p, q) => q.introduced - p.introduced).slice(0, 3).map(a => {
+      let t = a.code + " '" + a.name + "' (" + a.phase + ")";
+      const what = []; if (a.started && !a.complete) what.push("in progress, " + g(a.pct) + "% complete"); else if (a.code === (path[0] || {}).code && why.end === "data date") what.push("not started although its predecessors allow it, so it moves with the data date every month");
+      else if (a.code === (path[0] || {}).code) what.push("first activity of the path, not started");
+      if (a.dur_change) what.push("its duration changed " + a.dur_change.before + " → " + a.dur_change.after + " d");
+      if (a.link_change) what.push("its driving link from " + a.via.pred + " was " + (a.link_change.change === "Relationship added" ? "added" : a.link_change.change.toLowerCase().replace("relationship ", "")) + " this month");
+      if (!prev && nn(a.bl_dur) && nn(a.orig_dur) && a.orig_dur - a.bl_dur >= 0.5) what.push("duration " + g(a.bl_dur) + " → " + g(a.orig_dur) + " d vs baseline");
+      return { code: a.code, name: a.name, phase: a.phase, days: a.introduced, text: t + " pushed the path to " + x.completion.code + " by " + sd(a.introduced) + " d " + basisTxt + (what.length ? " (" + what.join("; ") + ")" : "") + "." }; });
+    // relationship changes: risk
+    const crit = (code, src) => { const a = src === "p" ? (P && P.get(code)) : A.get(code); return a && !a.complete && (a.critical || (nn(a.total_float) && a.total_float <= near)); };
+    const onPath = new Set(path.map(a => a.code));
+    const curHasSucc = new Set(cur.relations.map(r => r.pred)), curHasPred = new Set(cur.relations.map(r => r.succ));
+    const rel = x.logic.filter(r => /^Relationship|^Lag/.test(r.change)).map(r => {
+      const p = (r.detail || "").replace("predecessor ", ""), q = r.activity; const pa = A.get(p) || (P && P.get(p)), qa = A.get(q) || (P && P.get(q));
+      const toSS = r.change === "Relationship type changed" && /^(SS|SF)/.test(r.after) && !/^(SS|SF)/.test(r.before);
+      const lagCut = r.change === "Lag changed" && (r.days || 0) < 0; const del = r.change === "Relationship deleted";
+      const procCon = toSS && pa && qa && famOf(pa.phase) === "Procurement" && famOf(qa.phase) === "Construction";
+      const critical = onPath.has(p) || onPath.has(q) || crit(p) || crit(q) || crit(p, "p") || crit(q, "p");
+      const openEnd = del && ((A.get(p) && !A.get(p).complete && !curHasSucc.has(p)) || (A.get(q) && !A.get(q).complete && !curHasPred.has(q)));
+      const risky = toSS || lagCut || del;
+      const risk = openEnd ? "Open end created" : procCon ? "Procurement → construction overlap" : risky && critical ? "Critical / near-critical" : "";
+      return { ...r, pred: p, pred_name: pa ? pa.name : "", critical, risk }; });
+    // durations
+    const dur = x.acts.filter(a => nn(a.orig_dur) && nn(a.bl_dur) && Math.abs(a.orig_dur - a.bl_dur) >= 0.5 && !a.milestone && !a.complete).map(a => ({ ...a, dur_diff: rnd1(a.orig_dur - a.bl_dur), crit_now: crit(a.code) }));
+    const dur_up = stable(dur.filter(a => a.dur_diff > 0), (p, q) => q.dur_diff - p.dur_diff), dur_down = stable(dur.filter(a => a.dur_diff < 0), (p, q) => p.dur_diff - q.dur_diff);
+    const hasRem = cur.activities.some(a => a.rem_dur !== undefined) && prev && prev.activities.some(a => a.rem_dur !== undefined);
+    const rem_cut = !hasRem ? [] : stable(x.acts.filter(a => { const p = P.get(a.code); return p && !a.complete && !a.milestone && nn(a.rem_dur) && nn(p.rem_dur) && a.rem_dur < p.rem_dur - 0.5 && (a.pct || 0) <= (p.pct || 0); })
+      .map(a => { const p = P.get(a.code); return { ...a, prev_rem: p.rem_dur, prev_pct: p.pct, rem_diff: rnd1(a.rem_dur - p.rem_dur), crit_now: crit(a.code) }; }), (p, q) => p.rem_diff - q.rem_diff);
+    const month_dur = x.logic.filter(r => r.change === "Original duration changed").map(r => ({ ...r, crit_now: crit(r.activity) }));
+    // calendars
+    const cal = {}; cur.calendars.forEach(c => cal[c.calendar] = c); const calP = {}; if (prev) prev.calendars.forEach(c => calP[c.calendar] = c);
+    const exp = { Engineering: s.xer_wd_engineering, Procurement: s.xer_wd_procurement, Construction: s.xer_wd_construction };
+    const use = new Map(); x.acts.filter(a => !a.complete && !a.milestone).forEach(a => { const f = famOf(a.phase); if (!f) return; const k = f + "\u0000" + a.calendar; use.set(k, (use.get(k) || 0) + 1); });
+    const lastY = nn(x.completion.forecast) ? new Date(x.completion.forecast * 60000).getUTCFullYear() : null, firstY = new Date(cur.data_date * MIN_DAY * 60000).getUTCFullYear();
+    const calIssues = [];
+    for (const [k, n] of use) { const [f, cn] = k.split("\u0000"); const c = cal[cn]; if (!c) continue;
+      if (nn(c.work_days) && nn(exp[f]) && c.work_days !== exp[f]) calIssues.push({ kind: "Working week", calendar: cn, family: f, activities: n, detail: f + " activities normally work " + exp[f] + " days a week; this calendar works " + c.work_days + " (" + c.working_week + ")." });
+      if (f !== "Procurement" && lastY && c.holiday_years !== undefined) { const ys = (c.holiday_years || "").split(",").filter(Boolean).map(Number); const miss = []; for (let y = firstY; y <= lastY; y++) if (!ys.includes(y)) miss.push(y);
+        if (miss.length) calIssues.push({ kind: "Missing holidays", calendar: cn, family: f, activities: n, detail: "No public holidays defined for " + miss.join(", ") + " (project runs to " + lastY + "), so holidays count as working days." }); } }
+    if (prev) for (const c of cur.calendars) { const o = calP[c.calendar]; if (!o || c.activities === 0) continue; const ch = [];
+      if (nn(o.work_days) && nn(c.work_days) && o.working_week !== c.working_week) ch.push("working week " + o.working_week + " → " + c.working_week);
+      if (o.hours_per_day !== c.hours_per_day) ch.push("hours/day " + o.hours_per_day + " → " + c.hours_per_day);
+      if (o.sig && c.sig && o.sig !== c.sig) ch.push("holidays / exceptions changed");
+      if (ch.length) calIssues.push({ kind: "Changed since last month", calendar: c.calendar, family: "", activities: c.activities, detail: ch.join("; ") + "." }); }
+    const moved = x.logic.filter(r => r.change === "Calendar changed");
+    moved.forEach(r => calIssues.push({ kind: "Activity moved calendar", calendar: r.after, family: "", activities: 1, detail: r.activity + " '" + r.name + "': " + r.before + " → " + r.after }));
+    // completion checks
+    const alerts = []; const al = (sev, area, text, tab) => alerts.push({ sev, area, text, tab });
+    if (comp && !comp.complete) {
+      if (!comp.critical) al("Red", "Critical path", comp.code + " is not on the critical path (total float " + (comp.total_float ?? "—") + " wd). The project finish must be the end of the critical path: check for missing logic or a constraint.", "cp");
+      if (!(preds.get(comp.code) || []).length) al("Red", "Critical path", comp.code + " has no predecessor, so no delay can reach it.", "cp");
+      const after = new Set([comp.code]); const st = [comp.code]; while (st.length) { const c = st.pop(); for (const r of succs.get(c) || []) if (!after.has(r.succ)) { after.add(r.succ); st.push(r.succ); } }
+      const loose = x.acts.filter(a => !a.complete && nn(a.finish) && a.finish > comp.finish && !after.has(a.code));
+      if (loose.length) al("Red", "Critical path", loose.length + " remaining activit" + (loose.length > 1 ? "ies finish" : "y finishes") + " after " + comp.code + " without being linked after it (e.g. " + loose.slice(0, 3).map(a => a.code).join(", ") + "): they may hide the real finish.", "cp");
+      const o = path[0]; if (o && !o.started && why.end !== "no open predecessor" && nn(o.start) && day(o.start) > cur.data_date + 7) al("Amber", "Critical path", "The path driving " + comp.code + " starts at " + o.code + " on " + fmtT(o.start) + ", " + why.end + ".", "cp");
+    }
+    const rr = rel.filter(r => r.risk === "Critical / near-critical"), oe = rel.filter(r => r.risk === "Open end created"), pc = rel.filter(r => r.risk === "Procurement → construction overlap");
+    const held = x.completion.code && nn(x.completion.var_prev) && x.completion.var_prev <= 0;
+    if (oe.length) al("Red", "Relationships", oe.length + " deleted relationship" + (oe.length > 1 ? "s" : "") + " left an activity without a predecessor or successor (" + oe.slice(0, 3).map(r => r.pred + "→" + r.activity).join(", ") + "): a delay there no longer reaches " + (x.completion.code || "the finish") + ".", "rel");
+    if (rr.length) { const n = t => rr.filter(r => t(r)).length; const parts = [[n(r => r.change === "Relationship type changed"), "changed to SS/SF"], [n(r => r.change === "Relationship deleted"), "deleted"], [n(r => r.change === "Lag changed"), "lags reduced"]].filter(p => p[0]).map(p => p[0] + " " + p[1]);
+      al(held ? "Red" : "Amber", "Relationships", rr.length + " relationship change" + (rr.length > 1 ? "s" : "") + " on the critical / near-critical path (" + parts.join(", ") + ")" + (held ? " while " + x.completion.code + " did not move: check they do not hide a delay." : ": ask the contractor to justify them."), "rel"); }
+    if (pc.length) al("Amber", "Relationships", pc.length + " procurement → construction link" + (pc.length > 1 ? "s were" : " was") + " changed to start-to-start: installation cannot start before the material arrives.", "rel");
+    const dc = month_dur.filter(r => r.crit_now && (r.days || 0) < 0), rc = rem_cut.filter(a => a.crit_now);
+    if (dc.length || rc.length) al("Amber", "Durations", [dc.length ? dc.length + " critical / near-critical duration" + (dc.length > 1 ? "s were" : " was") + " shortened this month" : "", rc.length ? rc.length + " critical / near-critical activit" + (rc.length > 1 ? "ies had their" : "y had its") + " remaining duration cut without progress" : ""].filter(Boolean).join("; ") + ".", "dur");
+    const du = dur_up.filter(a => a.crit_now), dn = dur_down.filter(a => a.crit_now);
+    if (du.length || dn.length) al("Amber", "Durations", [du.length ? du.length + " critical / near-critical activit" + (du.length > 1 ? "ies are" : "y is") + " longer than in the baseline (largest " + du[0].code + " " + sg(du[0].dur_diff) + " wd)" : "",
+      dn.length ? dn.length + " " + (du.length ? "are" : "critical / near-critical activit" + (dn.length > 1 ? "ies are" : "y is")) + " shorter (largest " + dn[0].code + " '" + dn[0].name + "' " + g(dn[0].bl_dur) + " → " + g(dn[0].orig_dur) + " wd): check the shorter durations are realistic" : ""].filter(Boolean).join("; ") + ".", "dur");
+    const byKind = k => calIssues.filter(c => c.kind === k);
+    const mh = byKind("Missing holidays"); if (mh.length) { const g2 = new Map(); mh.forEach(c => { if (!g2.has(c.calendar)) g2.set(c.calendar, []); g2.get(c.calendar).push(c.activities + " " + c.family); });
+      al("Amber", "Calendars", [...g2].map(([cn, l]) => "'" + cn + "' (" + l.join(", ") + ")").join("; ") + ": no public holidays for the remaining project years, so the dates are optimistic.", "dates"); }
+    const ww = byKind("Working week"); if (ww.length) al("Amber", "Calendars", ww.map(c => c.activities + " " + c.family + " activities on a " + (cal[c.calendar] || {}).work_days + "-day calendar (expected " + exp[c.family] + ")").join("; ") + ".", "dates");
+    const cc = byKind("Changed since last month"), mv = byKind("Activity moved calendar");
+    if (cc.length || mv.length) al("Amber", "Calendars", [cc.length ? cc.length + " calendar" + (cc.length > 1 ? "s were" : " was") + " changed since last month (" + cc.map(c => "'" + c.calendar + "'").join(", ") + ")" : "", mv.length ? mv.length + " activit" + (mv.length > 1 ? "ies were" : "y was") + " moved to another calendar" : ""].filter(Boolean).join("; ") + ".", "dates");
+    const fails = x.quality.filter(q => q.result === "Fail").map(q => q.check); if (fails.length) al("Amber", "Quality", "Schedule quality failed: " + fails.join(", ") + ".", "quality");
+    if (x.kpis.negative_float) al("Amber", "Float", x.kpis.negative_float + " remaining activities have negative float.", "float");
+    if (x.date_issues.length) al("Amber", "Dates", x.date_issues.length + " date errors (actual dates after the data date or remaining work before it).", "dates");
+    const ord = { Red: 0, Amber: 1 };
+    return { driving_path: path, driving_end: why.end, causes, relations: rel, dur_up, dur_down, month_dur, rem_cut, rem_available: !!hasRem, cal_issues: calIssues, alerts: stable(alerts, (p, q) => ord[p.sev] - ord[q.sev]) };
+  }
+
+  function progressOf(a, bl, Dm) {
+    const cur = new Map(); a.forEach(x => cur.set(x.code, x)); const D = Dm / MIN_DAY;
+    const b = bl.activities.filter(x => !x.milestone && (x.orig_dur || 0) > 0).map(x => { const c = cur.get(x.code);
+      const pf = !nn(x.start) || !nn(x.finish) || Dm <= x.start ? 0 : Dm >= x.finish ? 1 : (Dm - x.start) / (x.finish - x.start);
+      return { ...x, planned_frac: pf, actual_frac: (c ? c.pct : 0) / 100, should_finish: nn(x.finish) && day(x.finish) <= D, did_finish: !!(c && c.complete),
+        should_start: nn(x.start) && day(x.start) <= D, did_start: !!(c && c.started), phase_now: c ? c.phase : x.phase }; });
+    function summary(gr) {
+      const ww = gr.reduce((t, x) => t + x.orig_dur, 0); const sf = gr.filter(x => x.should_finish).length; const fin = gr.filter(x => x.did_finish).length;
+      return { planned_pct: ww ? pyRound1(gr.reduce((t, x) => t + x.planned_frac * x.orig_dur, 0) / ww * 100) : null,
+        actual_pct: ww ? pyRound1(gr.reduce((t, x) => t + x.actual_frac * x.orig_dur, 0) / ww * 100) : null,
+        planned_to_finish: sf, finished_of_those: gr.filter(x => x.should_finish && x.did_finish).length, finished_total: fin,
+        planned_to_start: gr.filter(x => x.should_start).length, started_total: gr.filter(x => x.did_start).length, bei: sf ? pyRound2(fin / sf) : null };
+    }
+    const tot = summary(b); tot.weight_basis = "duration-weighted (active baseline original durations)";
+    const groups = new Map(); b.forEach(x => { if (!groups.has(x.phase_now)) groups.set(x.phase_now, []); groups.get(x.phase_now).push(x); });
+    let by = [...groups].map(([ph, gr]) => ({ phase: ph, ...summary(gr) }));
+    if (by.length) { by.forEach(r => r.gap_pts = nn(r.actual_pct) && nn(r.planned_pct) ? rnd1(r.actual_pct - r.planned_pct) : null);
+      const ord = []; stable(b, (x, y) => (nn(x.start) ? 0 : 1) - (nn(y.start) ? 0 : 1) || (x.start ?? 0) - (y.start ?? 0)).forEach(x => { if (!ord.includes(x.phase_now)) ord.push(x.phase_now); });
+      by = ord.map(p => by.find(r => r.phase === p)); }
+    if (tot.planned_pct !== null) tot.gap_pts = pyRound1(tot.actual_pct - tot.planned_pct);
+    return [tot, by];
+  }
+
+  const lagTxt = v => !v ? "" : " " + sg(v) + " d lag";
+  const cstrTxt = (t, d) => !t ? "—" : ((CONSTRAINTS[t] ?? t) + " " + fmtd(d)).trim();
+  function logicChanges(old, nw) {
+    const rows = []; const oa = byCode(old), na = byCode(nw); const names = {}; oa.forEach((v, k) => names[k] = v.name); na.forEach((v, k) => names[k] = v.name);
+    const add = (change, code, detail, before, after, days = null) => rows.push({ change, activity: code, name: names[code] ?? "", detail, before, after, days });
+    for (const c of [...na.keys()].filter(c => !oa.has(c)).sort(cmp)) add("Activity added", c, na.get(c).phase, "—", fmtd(na.get(c).finish));
+    for (const c of [...oa.keys()].filter(c => !na.has(c)).sort(cmp)) add("Activity deleted", c, oa.get(c).phase, fmtd(oa.get(c).finish), "—");
+    for (const c of [...oa.keys()].filter(c => na.has(c)).sort(cmp)) {
+      const o = oa.get(c), n = na.get(c);
+      if (nn(o.orig_dur) && nn(n.orig_dur) && Math.abs(o.orig_dur - n.orig_dur) >= 0.5) add("Original duration changed", c, "working days", g(o.orig_dur), g(n.orig_dur), rnd1(n.orig_dur - o.orig_dur));
+      if (o.calendar !== n.calendar) add("Calendar changed", c, "", o.calendar, n.calendar);
+      for (const [tt, dk] of [["cstr_type", "cstr_date"], ["cstr_type2", "cstr_date2"]]) {
+        const ot = o[tt], nt = n[tt];
+        if (ot !== nt || (nt && fmtd(o[dk]) !== fmtd(n[dk]))) add(!ot ? "Constraint added" : !nt ? "Constraint removed" : "Constraint changed", c, "", cstrTxt(ot, o[dk]), cstrTxt(nt, n[dk]));
+      }
+      if (o.name !== n.name) add("Activity renamed", c, "", o.name, n.name);
+    }
+    const pairs = rel => { const m = new Map(); for (const r of rel) { const k = r.pred + "\u0000" + r.succ; if (!m.has(k)) m.set(k, {}); m.get(k)[r.type] = r.lag; } return m; };
+    const po = pairs(old.relations), pn = pairs(nw.relations);
+    const sortK = ks => ks.map(k => k.split("\u0000")).sort((x, y) => cmp(x[0], y[0]) || cmp(x[1], y[1]));
+    for (const [p, q] of sortK([...pn.keys()].filter(k => !po.has(k)))) for (const [t, l] of Object.entries(pn.get(p + "\u0000" + q))) add("Relationship added", q, "predecessor " + p, "—", t + lagTxt(l));
+    for (const [p, q] of sortK([...po.keys()].filter(k => !pn.has(k)))) for (const [t, l] of Object.entries(po.get(p + "\u0000" + q))) add("Relationship deleted", q, "predecessor " + p, t + lagTxt(l), "—");
+    for (const [p, q] of sortK([...po.keys()].filter(k => pn.has(k)))) {
+      const to = po.get(p + "\u0000" + q), tn = pn.get(p + "\u0000" + q);
+      for (const t of Object.keys(to).filter(t => t in tn).sort(cmp)) if (Math.abs(to[t] - tn[t]) >= 0.1) add("Lag changed", q, "predecessor " + p, t + lagTxt(to[t]), t + lagTxt(tn[t]), rnd1(tn[t] - to[t]));
+      const gone = Object.keys(to).filter(t => !(t in tn)).sort(cmp), came = Object.keys(tn).filter(t => !(t in to)).sort(cmp);
+      if (gone.length === 1 && came.length === 1) add("Relationship type changed", q, "predecessor " + p, gone[0] + lagTxt(to[gone[0]]), came[0] + lagTxt(tn[came[0]]));
+      else { for (const t of gone) add("Relationship deleted", q, "predecessor " + p, t + lagTxt(to[t]), "—"); for (const t of came) add("Relationship added", q, "predecessor " + p, "—", t + lagTxt(tn[t])); }
+    }
+    return rows;
+  }
+
+  function qualityChecks(sch, s) {
+    const a = sch.activities, r = sch.relations, D = sch.data_date; const open = a.filter(x => !x.complete); const nOpen = Math.max(1, open.length); const lim = s.xer_quality_pct;
+    const rows = [], detail = {};
+    const pick = (x, extra = []) => { const o = { code: x.code, name: x.name, phase: x.phase, status: x.status, orig_dur: x.orig_dur, total_float: x.total_float, start: x.start, finish: x.finish }; extra.forEach(k => o[k] = x[k]); return o; };
+    function check(name, rule, bad, base, mode, label) {
+      const n = bad.length; const pct = base ? pyRound1(n / base * 100) : 0;
+      const res = n === 0 ? "Pass" : (mode === "any_fail" || pct > lim) ? "Fail" : "Warning";
+      rows.push({ check: name, rule, count: n, out_of: base + " " + label, pct, result: res }); detail[name] = bad;
+    }
+    const hasPred = new Set(r.map(x => x.succ)), hasSucc = new Set(r.map(x => x.pred));
+    let first = null, last = null; for (const x of a) { if (nn(x.start) && (first === null || x.start < first.start)) first = x; if (nn(x.finish) && (last === null || x.finish > last.finish)) last = x; }
+    const noPred = open.filter(x => !hasPred.has(x.code) && x.code !== (first && first.code)).map(x => ({ ...pick(x), missing: "predecessor" }));
+    const noSucc = open.filter(x => !hasSucc.has(x.code) && x.code !== (last && last.code)).map(x => ({ ...pick(x), missing: "successor" }));
+    check("Open ends", "Every remaining activity has a predecessor and a successor (except the project start and finish)", noPred.concat(noSucc), nOpen, "pct", "remaining activities");
+    const cs = open.filter(x => x.cstr_type || x.cstr_type2); const hard = cs.filter(x => HARD.has(x.cstr_type) || HARD.has(x.cstr_type2));
+    check("Hard constraints", "No mandatory / must-on / on-or-before constraints (they override logic)", hard.map(x => pick(x, ["constraint", "cstr_date"])), nOpen, "any_fail", "remaining activities");
+    check("Other constraints", "Constraints only where contractually required", cs.filter(x => !hard.includes(x)).map(x => pick(x, ["constraint", "cstr_date"])), nOpen, "pct", "remaining activities");
+    const codeOpen = new Set(open.map(x => x.code)); const idx = byCode(sch);
+    const ro = r.filter(x => codeOpen.has(x.succ) || codeOpen.has(x.pred)).map(x => ({ pred: x.pred, pred_name: (idx.get(x.pred) || {}).name, succ: x.succ, succ_name: (idx.get(x.succ) || {}).name, type: x.type, lag: x.lag }));
+    const nRo = Math.max(1, ro.length);
+    check("Leads (negative lags)", "No negative lags", ro.filter(x => x.lag < 0), nRo, "any_fail", "relationships");
+    check("Lags", "Lags kept to a minimum (replace them with activities)", ro.filter(x => x.lag > 0), nRo, "pct", "relationships");
+    check("Start-to-finish relationships", "No SF relationships", ro.filter(x => x.type === "SF"), nRo, "any_fail", "relationships");
+    const nfs = ro.filter(x => x.type !== "FS"); const share = 1 - nfs.length / nRo;
+    rows.push({ check: "Finish-to-start share", rule: "At least 90 % of relationships are FS", count: nfs.length, out_of: ro.length + " relationships", pct: pyRound1(share * 100), result: share >= 0.9 ? "Pass" : "Warning" });
+    detail["Finish-to-start share"] = nfs;
+    check("Negative float", "No remaining activity with negative total float", open.filter(x => nn(x.total_float) && x.total_float < 0).map(x => pick(x)), nOpen, "any_fail", "remaining activities");
+    check("High float", "Total float not above " + s.xer_high_float_days + " working days (usually missing logic)", open.filter(x => nn(x.total_float) && x.total_float > s.xer_high_float_days).map(x => pick(x)), nOpen, "pct", "remaining activities");
+    const tasks = open.filter(x => !x.milestone);
+    check("Long durations", "Remaining activities not longer than " + s.xer_long_duration_days + " working days", tasks.filter(x => nn(x.orig_dur) && x.orig_dur > s.xer_long_duration_days).map(x => pick(x)), Math.max(1, tasks.length), "pct", "remaining activities");
+    const oos = [];
+    for (const rel of r) { const sc = idx.get(rel.succ), pr = idx.get(rel.pred); if (!sc || !pr) continue;
+      const base = { pred: rel.pred, succ: rel.succ, type: rel.type, lag: rel.lag, pred_name: pr.name, succ_name: sc.name };
+      if (rel.type === "FS" && sc.started && !pr.complete) oos.push({ ...base, why: "successor started, predecessor not finished" });
+      else if (rel.type === "SS" && sc.started && !pr.started) oos.push({ ...base, why: "successor started, predecessor not started" });
+      else if (rel.type === "FF" && sc.complete && !pr.complete) oos.push({ ...base, why: "successor finished, predecessor not finished" }); }
+    check("Out-of-sequence progress", "Progress follows the logic (no successor ahead of its predecessor)", oos, Math.max(1, a.filter(x => x.started).length), "pct", "started activities");
+    check("Actual dates after the data date", "No actual date in the future", a.filter(x => (nn(x.act_start) && day(x.act_start) > D) || (nn(x.act_finish) && day(x.act_finish) > D)).map(x => pick(x, ["act_start", "act_finish"])), Math.max(1, a.length), "any_fail", "activities");
+    check("Forecast dates before the data date", "Remaining work is scheduled on or after the data date",
+      open.filter(x => (!x.started && nn(x.early_start) && day(x.early_start) < D) || (nn(x.early_finish) && day(x.early_finish) < D)).map(x => pick(x, ["early_start", "early_finish"])), nOpen, "any_fail", "remaining activities");
+    const gaps = sch.calendars.filter(c => c.activities > 0 && c.years_without_holidays !== "");
+    rows.push({ check: "Calendar holidays", rule: "Calendars in use define holidays for every project year", count: gaps.length, out_of: sch.calendars.filter(c => c.activities > 0).length + " calendars in use", pct: null, result: gaps.length ? "Warning" : "Pass" });
+    detail["Calendar holidays"] = gaps;
+    return [rows, detail];
+  }
+
+  /* rows: stored schedules of one project [{id, kind, data_date, approval_date, reason, ...}]; get(id) -> parsed schedule */
+  function baselines(rows) {
+    const b = rows.filter(r => r.kind === "baseline"); const rb = stable(rows.filter(r => r.kind === "rebaseline"), (x, y) => cmp(x.approval_date || x.data_date, y.approval_date || y.data_date));
+    return b.concat(rb);
+  }
+  function activeBaseline(rows, onIso) {
+    const bl = baselines(rows); if (!bl.length) return null; let act = bl[0];
+    for (const r of bl.slice(1)) if (!onIso || (r.approval_date || r.data_date) <= onIso) act = r; return act;
+  }
+  function history(rows, get, settings, isoOf) {
+    const bl = baselines(rows); if (!bl.length) return [];
+    const orig = get(bl[0].id); const ups = stable(rows.filter(r => r.kind === "update"), (x, y) => x.data_date - y.data_date);
+    const out = []; let prev = null;
+    for (const u of ups) { const act = activeBaseline(rows, isoOf(u.data_date)); const cur = get(u.id);
+      out.push({ row: u, x: analyseUpdate(cur, get(act.id), orig, prev, act, settings) }); prev = cur; }
+    return out;
+  }
+  function milestoneHistory(rows, get, fmtDay) {
+    const bl = baselines(rows); if (!bl.length) return { cols: [], rows: [] };
+    const base = get(bl[0].id); const comp = findCompletion(base.activities);
+    const codes = stable(keyMilestones(base.activities), (x, y) => (x.finish ?? 0) - (y.finish ?? 0)).map(x => x.code); if (comp && !codes.includes(comp)) codes.push(comp);
+    const ups = stable(rows.filter(r => r.kind === "update"), (x, y) => x.data_date - y.data_date); const latest = ups.length ? get(ups[ups.length - 1].id) : null;
+    const labs = bl.map((r, i) => i === 0 ? "Original baseline" : "Re-baseline " + i + " (" + fmtDay(r.approval_date_day) + ": " + r.reason + ")");
+    const out = codes.map(c => { const o = { code: c, name: byCode(base).get(c).name, dates: bl.map(r => (byCode(get(r.id)).get(c) || {}).finish ?? null) };
+      if (latest) { const l = byCode(latest).get(c) || {}; o.current = l.finish ?? null; o.status = l.status ?? null; o.vs_original = dd(o.current, o.dates[0]); o.vs_active = dd(o.current, o.dates[o.dates.length - 1]); }
+      return o; });
+    return { cols: labs, rows: out, hasLatest: !!latest };
+  }
+  function trend(hist) {
+    return hist.map(({ row, x }) => { const c = x.completion; return { data_date: x.current.data_date, file: row.file_name, completion_forecast: c.forecast, vs_active_baseline_d: c.var_bl,
+      vs_original_d: c.var_ob, vs_previous_d: c.var_prev, critical: x.kpis.critical, negative_float: x.kpis.negative_float, planned_pct: x.progress.planned_pct, actual_pct: x.progress.actual_pct,
+      bei: x.progress.bei, quality_fail: x.kpis.quality_fail, rag: x.kpis.overall }; });
+  }
+
+  function valueCounts(arr) { const m = new Map(); arr.forEach(v => m.set(v, (m.get(v) || 0) + 1)); return stable([...m], (x, y) => y[1] - x[1]); }
+  function headline(x) {
+    const out = [], c = x.completion, k = x.kpis;
+    if (c && c.code) {
+      const t = c.code + " (" + c.name + "): forecast " + fmtT(c.forecast); const parts = [];
+      if (c.var_bl !== null) parts.push(c.var_bl ? sd(c.var_bl) + " d vs the active baseline (" + fmtT(c.active_baseline) + ")" : "on the active baseline date (" + fmtT(c.active_baseline) + ")");
+      if (c.var_ob !== null && fmtT(c.original_baseline) !== fmtT(c.active_baseline)) parts.push(sd(c.var_ob) + " d vs the original baseline");
+      if (c.var_prev !== null) parts.push(c.var_prev ? sd(c.var_prev) + " d since last month" : "no change since last month");
+      out.push(t + (parts.length ? " – " + parts.join(", ") : "") + ". Rating: " + c.rag + ".");
+      if (c.var_bl && c.var_bl > 0 && nn(c.total_float) && c.total_float >= 0 && k.negative_float === 0)
+        out.push("No activity shows negative float although " + c.code + " is late: the schedule has no constraint on " + c.code + ", so float is measured to the contractor's own forecast finish, not to the baseline date.");
+    }
+    if (x.previous) {
+      const j = x.critical_joined;
+      if (j.length) {
+        const ph = valueCounts(j.map(r => r.phase));
+        out.push(x.critical_path.length ? j.length + " activities joined the critical path this month (mostly " + ph.slice(0, 3).map(([p, n]) => p + " (" + n + ")").join(", ") + "); " + x.critical_left.length +
+          " left it. The critical path now starts at " + x.critical_path[0].code + " '" + x.critical_path[0].name + "'." : "");
+        const mv = stable(j.filter(r => (r.var_prev || 0) > 0), (p, q) => q.var_prev - p.var_prev || (q.finish ?? 0) - (p.finish ?? 0));
+        if (mv.length) { const top = mv[0].var_prev; const same = stable(mv.filter(r => r.var_prev === top), (p, q) => (q.finish ?? 0) - (p.finish ?? 0));
+          out.push("The new critical activities moved " + top + " d later this month: " + same.slice(0, 3).map(r => r.code + " '" + r.name + "'").join("; ") + (same.length > 3 ? " and " + (same.length - 3) + " more" : "") + "."); }
+      } else out.push("The critical path did not change this month.");
+    }
+    const p = x.progress;
+    if (p.planned_pct !== null) out.push("Progress (schedule, duration-weighted): " + p.actual_pct.toFixed(1) + "% actual vs " + p.planned_pct.toFixed(1) + "% planned (" + (p.gap_pts >= 0 ? "+" : "") + p.gap_pts.toFixed(1) + " pts). " +
+      p.finished_of_those + " of the " + p.planned_to_finish + " activities planned to finish by the data date are finished (BEI " + (p.bei !== null ? g(p.bei) : "—") + ").");
+    if (x.logic.length) {
+      out.push(x.logic.length + " logic/duration changes vs the " + x.logic_basis + ": " + valueCounts(x.logic.map(r => r.change)).map(([t, n]) => n + " " + t.toLowerCase()).join(", ") + ".");
+      const toSS = x.logic.filter(r => r.change === "Relationship type changed" && r.after.startsWith("SS") && !r.before.startsWith("SS")).length;
+      if (toSS) out.push(toSS + " relationships were changed to start-to-start (overlapping work). This shortens the remaining duration on paper; ask the contractor to justify each one.");
+    } else out.push("No logic, duration, calendar or constraint changes vs the " + x.logic_basis + ".");
+    const fails = x.quality.filter(q => q.result === "Fail").map(q => q.check), warns = x.quality.filter(q => q.result === "Warning").map(q => q.check);
+    out.push("Schedule quality: " + (fails.length ? "Fail – " + fails.join(", ") : "no failed checks") + (warns.length ? "; Warning – " + warns.join(", ") : "") + ".");
+    if (k.negative_float) out.push(k.negative_float + " remaining activities have negative float.");
+    if (k.float_erosion) out.push(k.float_erosion + " activities lost " + x.settings.xer_float_drop_days + " or more working days of float this month.");
+    return out.filter(Boolean);
+  }
+
+  const api = { famOf, XER_DEFAULTS, XER_LABELS, XERError, parseXER, pack, unpack, analyseUpdate, logicChanges, qualityChecks, findCompletion, keyMilestones,
+    baselines, activeBaseline, history, milestoneHistory, trend, headline, fmtT, day, byCode, REBASELINE_REASONS: ["Added scope", "Shutdown change", "Intermediate milestone change", "Client delay", "Design change", "Other"] };
+  if (typeof module !== "undefined" && module.exports) module.exports = api; else root.XER = api;
+})(typeof globalThis !== "undefined" ? globalThis : this);
+
+</script>
+<script>
 /** @license
  *
  * jsPDF - PDF Document creation from JavaScript
@@ -1190,7 +1697,9 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
 const $ = s => document.querySelector(s);
 const E = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const M = window.MPTR;
-const S = { db: null, dl: null, projects: [], reports: [], parts: {}, pid: null, settings: { ...M.DEFAULT_SETTINGS }, memory: false, hist: null, histKey: "", sub: "summary", mat: 0, pending: null, loaded: { p: false, r: false } };
+const X = window.XER;
+const ALLDEF = () => ({ ...M.DEFAULT_SETTINGS, ...X.XER_DEFAULTS });
+const S = { db: null, dl: null, projects: [], reports: [], schedules: [], sparts: {}, xKey: "", xHist: null, ssub: "monthly", xsub: "milestones", xupd: null, parts: {}, pid: null, settings: ALLDEF(), memory: false, hist: null, histKey: "", sub: "summary", mat: 0, pending: null, loaded: { p: false, r: false } };
 const RAG = ["Red", "Amber", "Green", "Grey"], RC = { Red: "var(--red)", Amber: "var(--amber)", Green: "var(--green)", Grey: "var(--grey)" };
 const fd = M.fmt, nn = M.nn;
 const dd = v => nn(v) ? (v > 0 ? "+" : "") + v : "—";
@@ -1232,7 +1741,8 @@ const store = {
 function onLocal() {
   S.projects = Object.entries(mem).filter(([k]) => k.startsWith("projects/")).map(([k, v]) => ({ id: k.split("/")[1], ...v }));
   S.reports = Object.entries(mem).filter(([k]) => k.startsWith("reports/")).map(([k, v]) => ({ id: k.split("/")[1], ...v }));
-  if (mem["config/thresholds"]) S.settings = { ...M.DEFAULT_SETTINGS, ...mem["config/thresholds"] };
+  S.schedules = Object.entries(mem).filter(([k]) => k.startsWith("schedules/")).map(([k, v]) => ({ id: k.split("/")[1], ...v }));
+  if (mem["config/thresholds"]) S.settings = { ...ALLDEF(), ...mem["config/thresholds"] };
   S.loaded = { p: true, r: true }; changed();
 }
 async function connect() {
@@ -1249,7 +1759,8 @@ async function connect() {
   const timer = setTimeout(() => { if (!S.loaded.p) status("The stored data can't be reached yet. It will appear when the connection answers.", "warn"); }, 10000);
   db.collection("projects").onSnapshot(s => { S.projects = s.docs.map(d => ({ id: d.id, ...d.data() })); if (!s.metadata.fromCache) { S.loaded.p = true; clearTimeout(timer); } changed(); }, e => status("Could not load projects (" + e.code + ").", "err"));
   db.collection("reports").onSnapshot(s => { S.reports = s.docs.map(d => ({ id: d.id, ...d.data() })); if (!s.metadata.fromCache) S.loaded.r = true; changed(); }, e => status("Could not load reports (" + e.code + ").", "err"));
-  db.doc("config/thresholds").onSnapshot(s => { S.settings = { ...M.DEFAULT_SETTINGS, ...(s.exists ? s.data() : {}) }; S.histKey = ""; changed(); }, () => {});
+  db.collection("schedules").onSnapshot(s => { S.schedules = s.docs.map(d => ({ id: d.id, ...d.data() })); changed(); }, e => status("Could not load schedules (" + e.code + ").", "err"));
+  db.doc("config/thresholds").onSnapshot(s => { S.settings = { ...ALLDEF(), ...(s.exists ? s.data() : {}) }; S.histKey = ""; S.xKey = ""; changed(); }, () => {});
 }
 async function loadParsed(r) {
   if (S.parts[r.id]) return S.parts[r.id];
@@ -1267,7 +1778,7 @@ async function history(pid) {
 }
 
 // ---------------------------------------------------------------- routing
-const VIEWS = ["dashboard", "upload", "analysis", "history", "rules"];
+const VIEWS = ["dashboard", "upload", "analysis", "history", "schedule", "rules"];
 function route() { const v = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "analysis"; VIEWS.forEach(x => $("#v-" + x).hidden = x !== v);
   document.querySelectorAll("nav a").forEach(a => a.setAttribute("aria-current", a.getAttribute("href") === "#" + v ? "page" : "false")); render(v); }
 window.addEventListener("hashchange", route);
@@ -1283,7 +1794,7 @@ $("#proj").addEventListener("change", e => { S.pid = e.target.value; S.mat = 0; 
 
 async function render(v) {
   try {
-    if (v === "dashboard") await renderDash(); else if (v === "upload") renderUpload(); else if (v === "analysis") await renderAnalysis(); else if (v === "history") await renderHistory(); else renderSettings();
+    if (v === "dashboard") await renderDash(); else if (v === "upload") renderUpload(); else if (v === "analysis") await renderAnalysis(); else if (v === "history") await renderHistory(); else if (v === "schedule") await renderSchedule(); else renderSettings();
   } catch (e) { console.error(e); status("Something went wrong while showing this page: " + e.message, "err"); }
 }
 const proj = () => S.projects.find(p => p.id === S.pid);
@@ -1310,6 +1821,7 @@ async function renderDash() {
   <h3>Projects</h3>
   ${table([["Project", r => E(r.p.name)], ["Code", r => E(r.p.code || "")], ["Latest report", r => r.k ? M.fmtY(r.k.data_date) : "No report"], ["Overall", r => r.k ? rag(r.k.overall) : "—"],
     ["RAG", r => r.k ? ragBar(r.k, true) : ""], ["Overdue", r => r.k ? r.k.overdue_activities : "", "n"], ["Actual / plan", r => r.k ? pct(r.k.actual_pct) + " / " + pct(r.k.plan_pct) : "", "n"], ["Trend", r => r.k ? E(r.trend) : ""]], rows)}
+  ${await scheduleRows()}
   <h3>Red materials across all projects</h3>
   ${reds.length ? table([["Project", x => E(x.p)], ["Item", x => E(x.m.sl_no)], ["Material", x => E(x.m.description)], ["Current milestone", x => E(x.m.current_stage)], ["ROS slip (d)", x => late(x.m.delivery_slip), "n"], ["Why", x => E(x.m.rag_reasons)]],
     M.sortBy(reds, (a, b) => (b.m.delivery_slip ?? -1e9) - (a.m.delivery_slip ?? -1e9))) : `<p class="note good">No red materials.</p>`}`;
@@ -1381,7 +1893,7 @@ async function saveReport() {
     const p = proj(); const upd = {};
     if (!p.code && parsed.meta.project_code) upd.code = parsed.meta.project_code;
     if (!p.contractor && parsed.meta.contractor) upd.contractor = parsed.meta.contractor;
-    if (Object.keys(upd).length) await store.set("projects/" + p.id, { name: p.name, code: p.code || "", contractor: p.contractor || "", created: p.created || "", ...upd });
+    if (Object.keys(upd).length) { const { id: _i, ...rest } = p; await store.set("projects/" + p.id, { ...rest, ...upd }); }
     S.parts[id] = M.unpack(JSON.parse(txt)); S.pending = null; $("#file").value = "";
     $("#upres").innerHTML = `<p class="note good">Saved. Open <a href="#analysis">MPTR analysis</a> to see the results.</p>`;
   } catch (er) { $("#saving").remove(); $("#save").disabled = false; status("Saving failed (" + (er.code || er.message) + "). " + (er.code === "quota_exceeded" ? "Storage is full: remove old reports under History." : "Try again."), "err"); }
@@ -1614,9 +2126,11 @@ async function renderHistory() {
 // ---------------------------------------------------------------- settings
 function renderSettings() {
   const f = $("#setform");
-  f.innerHTML = Object.keys(M.DEFAULT_SETTINGS).map(k => `<p><label for="s_${k}">${E(M.SETTING_LABELS[k])}</label><br><input type="number" min="0" step="1" id="s_${k}" value="${S.settings[k]}"></p>`).join("") +
+  const fld = (k, lab) => `<p><label for="s_${k}">${E(lab)}</label><br><input type="number" min="0" step="1" id="s_${k}" value="${S.settings[k]}"></p>`;
+  f.innerHTML = `<h3>MPTR (weekly)</h3>` + Object.keys(M.DEFAULT_SETTINGS).map(k => fld(k, M.SETTING_LABELS[k])).join("") +
+    `<h3>P6 schedule (monthly)</h3>` + Object.keys(X.XER_DEFAULTS).map(k => fld(k, X.XER_LABELS[k])).join("") +
     `<div class="row"><button class="pri" type="submit">Save thresholds</button><button type="button" id="sdef">Restore defaults</button></div><p id="smsg" class="small"></p>`;
-  $("#sdef").onclick = async () => { await saveSettings({ ...M.DEFAULT_SETTINGS }); renderSettings(); };
+  $("#sdef").onclick = async () => { await saveSettings(ALLDEF()); renderSettings(); };
   const bk = $("#backup"); if (!STANDALONE) { bk.hidden = true; return; }
   bk.hidden = false;
   $("#bksave").onclick = () => { const n = "MPTR tracker backup " + M.iso(M.today()) + ".json"; saveFile(n, JSON.stringify({ app: "mptr-tracker", v: 1, docs: mem })); $("#bkmsg").textContent = "Saved " + n + " to your downloads."; };
@@ -1628,8 +2142,375 @@ function renderSettings() {
       S.parts = {}; S.histKey = ""; onLocal(); $("#bkmsg").textContent = "Backup restored."; }
     catch (er) { $("#bkmsg").textContent = "Could not restore: " + er.message; } e.target.value = ""; };
 }
-async function saveSettings(v) { try { await store.set("config/thresholds", v); S.settings = { ...M.DEFAULT_SETTINGS, ...v }; S.histKey = ""; $("#smsg").textContent = "Saved. All analyses use the new thresholds."; } catch (e) { $("#smsg").textContent = "Could not save (" + (e.code || e.message) + ")."; } }
-$("#setform").addEventListener("submit", e => { e.preventDefault(); const v = {}; for (const k in M.DEFAULT_SETTINGS) { const n = parseInt($("#s_" + k).value, 10); v[k] = isNaN(n) || n < 0 ? M.DEFAULT_SETTINGS[k] : n; } saveSettings(v); });
+async function saveSettings(v) { try { await store.set("config/thresholds", v); S.settings = { ...ALLDEF(), ...v }; S.histKey = ""; S.xKey = ""; $("#smsg").textContent = "Saved. All analyses use the new thresholds."; } catch (e) { $("#smsg").textContent = "Could not save (" + (e.code || e.message) + ")."; } }
+$("#setform").addEventListener("submit", e => { e.preventDefault(); const v = {}; const d = ALLDEF(); for (const k in d) { const n = parseInt($("#s_" + k).value, 10); v[k] = isNaN(n) || n < 0 ? d[k] : n; } saveSettings(v); });
+
+// ---------------------------------------------------------------- P6 schedule (XER)
+const KINDS = { baseline: "Baseline", rebaseline: "Re-baseline", update: "Monthly update" };
+const ft = X.fmtT;
+const RES = { Fail: "Red", Warning: "Amber", Pass: "Green" };
+const isoDay = d => M.iso(d);
+async function loadSched(r) {
+  if (S.sparts[r.id]) return S.sparts[r.id];
+  let txt = ""; for (let i = 0; i < (r.chunks || 1); i++) { const d = await store.get("scheddata/" + r.id + "-" + i); if (!d) throw new Error("missing stored data for " + r.file_name); txt += d.s; }
+  return (S.sparts[r.id] = X.unpack(JSON.parse(txt)));
+}
+const schedRows = pid => S.schedules.filter(r => r.pid === pid).map(r => ({ ...r, approval_date_day: M.fromIso(r.approval_date) }));
+async function xhistory(pid) {
+  const rows = schedRows(pid); const key = pid + "|" + rows.map(r => r.id + r.kind + (r.approval_date || "")).sort().join(",") + "|" + JSON.stringify(S.settings);
+  if (S.xKey === key) return S.xHist;
+  for (const r of rows) await loadSched(r);
+  const get = id => S.sparts[id];
+  S.xHist = { rows, hist: X.history(rows, get, S.settings, isoDay), mh: X.milestoneHistory(rows, get, M.fmt) }; S.xKey = key; return S.xHist;
+}
+async function scheduleRows() {
+  const rows = [];
+  for (const p of S.projects) { if (!S.schedules.some(r => r.pid === p.id && r.kind === "update")) continue;
+    const h = (await xhistory(p.id)).hist; if (!h.length) continue; const x = h[h.length - 1].x; rows.push({ p, x }); }
+  S.xKey = ""; // keep the selected project's cache honest
+  if (!rows.length) return "";
+  return `<h3>Schedules (latest P6 update)</h3>` + table([["Project", r => E(r.p.name)], ["Data date", r => M.fmtY(r.x.current.data_date)], ["Completion", r => E(r.x.completion.code || "")],
+    ["Forecast", r => ft(r.x.completion.forecast)], ["vs active baseline (d)", r => late(r.x.completion.var_bl), "n"], ["vs last month (d)", r => late(r.x.completion.var_prev), "n"],
+    ["Critical", r => r.x.kpis.critical, "n"], ["Quality fails", r => r.x.kpis.quality_fail, "n"], ["Rating", r => rag(r.x.kpis.overall)]], rows);
+}
+const SSUBS = [["monthly", "Monthly analysis"], ["mhist", "Milestone history & trend"], ["supload", "Upload schedule"], ["stored", "Stored schedules"]];
+async function renderSchedule() {
+  const el = $("#sch");
+  if (!S.loaded.p) { el.innerHTML = `<p class="mute">Loading…</p>`; return; }
+  if (!proj()) { el.innerHTML = noProj(); return; }
+  el.innerHTML = `<h2>${E(proj().name)}: Primavera P6 schedule</h2>
+  <div class="tabs" role="toolbar" aria-label="Schedule sections">${SSUBS.map(([id, l]) => `<button type="button" data-ss="${id}" aria-pressed="${S.ssub === id}">${l}</button>`).join("")}</div><div id="ssub"></div>`;
+  el.querySelectorAll("[data-ss]").forEach(b => b.onclick = () => { S.ssub = b.dataset.ss; renderSchedule(); });
+  const box = $("#ssub"); const rows = schedRows(S.pid);
+  if (S.ssub === "supload") return schedUpload(box);
+  if (S.ssub === "stored") return schedStored(box, rows);
+  if (!rows.some(r => r.kind === "baseline")) { box.innerHTML = `<p class="note">Upload the project's approved baseline first (<b>Upload schedule</b>), then each monthly update.</p>`; return; }
+  box.innerHTML = `<p class="mute">Analysing the schedules…</p>`;
+  const H = await xhistory(S.pid);
+  if (S.ssub === "mhist") return schedHistory(box, H);
+  if (!H.hist.length) { box.innerHTML = `<p class="note">The baseline is stored. Upload the first monthly update to see the analysis.</p>`; return; }
+  schedMonthly(box, H);
+}
+const XSUBS = [["milestones", "Key milestones"], ["cp", "Critical path"], ["slips", "Most-delayed"], ["float", "Float"], ["rel", "Relationships"], ["dur", "Durations"], ["prog", "Progress"], ["quality", "Quality check"], ["dates", "Date issues"], ["comments", "Contractor comments"], ["xreport", "Report"]];
+function blLabel(r) { return !r ? "—" : r.kind === "rebaseline" ? `re-baseline approved ${M.fmtY(M.fromIso(r.approval_date))} (${r.reason})` : `original baseline (${M.fmtY(r.data_date)})`; }
+let relPick = "Risky", qPick = "", allAlerts = false, chooseMs = false;
+function frontMs(x) {   // the project's summary milestones, in schedule order
+  const p = proj(); const pick = p && Array.isArray(p.front_ms) && p.front_ms.length ? new Set(p.front_ms) : null;
+  let l = pick ? x.milestones.filter(m => pick.has(m.code)) : x.milestones.filter(m => /^M\d/.test(m.code) || m.is_completion);
+  if (l.length < 3) l = x.milestones; return l;
+}
+const progLine = p => nn(p.planned_pct) ? `${p.actual_pct.toFixed(1)}% actual vs ${p.planned_pct.toFixed(1)}% planned (${p.gap_pts > 0 ? "+" : ""}${p.gap_pts.toFixed(1)} pts) · BEI ${p.bei ?? "—"}` : "—";
+const sevPill = s => `<span class="rag ${s}">${s === "Red" ? "High" : "Check"}</span>`;
+function schedMonthly(box, H) {
+  const hist = H.hist; let i = hist.findIndex(h => h.row.id === S.xupd); if (i < 0) i = hist.length - 1;
+  const { x } = hist[i]; const c = x.completion, p = x.progress; const cc = c.code || "Completion";
+  const showOb = nn(c.var_ob) && ft(c.original_baseline) !== ft(c.active_baseline);
+  const fm = frontMs(x); const al = x.alerts; const shown = allAlerts ? al : al.slice(0, 3);
+  box.innerHTML = `<p class="row"><label>Monthly update <select id="xupd">${hist.map((h, j) => `<option value="${E(h.row.id)}"${j === i ? " selected" : ""}>${M.fmtY(h.x.current.data_date)} – ${E(h.row.file_name)}</option>`).join("")}</select></label></p>
+  <p class="mute small">Compared with the active baseline: ${E(blLabel(x.bl_info))} · ${x.previous ? "previous update " + M.fmtY(x.previous.data_date) : "first update – no previous month"}</p>
+  <h3 class="sh">1 · ${E(cc)} ${E(c.name || "")}</h3>
+  <div class="kpis"><div><b>${rag(c.rag || "Grey")}</b><span>Rating</span></div><div><b>${ft(c.forecast)}</b><span>Forecast${c.complete ? " (actual)" : ""}</span></div>
+  <div><b>${late(c.var_bl)}</b><span>vs baseline ${ft(c.active_baseline)} (d)</span></div>${showOb ? `<div><b>${late(c.var_ob)}</b><span>vs original baseline (d)</span></div>` : ""}<div><b>${late(c.var_prev)}</b><span>vs last month (d)</span></div></div>
+  <h3 class="sh">2 · Key milestones <button type="button" class="lnk" id="chms">${chooseMs ? "Done" : "Choose"}</button></h3><div id="msbox"></div>
+  <p class="pline"><b>3 · Progress</b> ${progLine(p)} <span class="mute small">(schedule-based estimate)</span></p>
+  <h3 class="sh">4 · Why ${E(cc)} moved</h3>${x.causes.length ? `<ol class="causes">${x.causes.map(k => `<li>${E(k.text)}</li>`).join("")}</ol>` : `<p class="note good">${nn(c[x.previous ? "var_prev" : "var_bl"]) && c[x.previous ? "var_prev" : "var_bl"] > 0 ? "No single activity on the driving path added 2 days or more." : E(cc) + " did not move later " + (x.previous ? "this month." : "than the baseline.")}</p>`}
+  <h3 class="sh">5 · Alerts${al.length ? ` (${al.length})` : ""}</h3>${al.length ? `<ul class="alerts">${shown.map(a => `<li>${sevPill(a.sev)} <b>${E(a.area)}</b> ${E(a.text)} <button type="button" class="lnk" data-go="${a.tab}">Details</button></li>`).join("")}</ul>${al.length > 3 ? `<button type="button" class="lnk" id="allal">${allAlerts ? "Show the top 3 only" : "Show all " + al.length + " alerts"}</button>` : ""}` : `<p class="note good">No alerts.</p>`}
+  <h3 class="sh" id="xdet">Details</h3>
+  <div class="tabs">${XSUBS.map(([id, l]) => `<button type="button" data-xs="${id}" aria-pressed="${S.xsub === id}">${l}</button>`).join("")}</div><div id="xbody"></div>`;
+  const again = () => schedMonthly(box, H);
+  $("#xupd").onchange = e => { S.xupd = e.target.value; again(); };
+  box.querySelectorAll("[data-xs]").forEach(b => b.onclick = () => { S.xsub = b.dataset.xs; again(); $("#xdet").scrollIntoView(); });
+  box.querySelectorAll("[data-go]").forEach(b => b.onclick = () => { S.xsub = b.dataset.go; again(); $("#xdet").scrollIntoView({ behavior: "smooth" }); });
+  if ($("#allal")) $("#allal").onclick = () => { allAlerts = !allAlerts; again(); };
+  $("#chms").onclick = async () => { if (chooseMs) { const codes = [...box.querySelectorAll("[data-ms]:checked")].map(b => b.dataset.ms); const pr = proj(); const { id: _i, ...rest } = pr;
+      try { await store.set("projects/" + pr.id, { ...rest, front_ms: codes }); pr.front_ms = codes; } catch (e) { status("Could not save the choice (" + (e.code || e.message) + ").", "err"); } }
+    chooseMs = !chooseMs; again(); };
+  const mb = $("#msbox"); const fset = new Set(fm.map(m => m.code));
+  if (chooseMs) mb.innerHTML = `<p class="small mute">Tick the milestones to show here (in schedule order), then press Done.</p><div class="mschoose">${x.milestones.map(m => `<label><input type="checkbox" data-ms="${E(m.code)}"${fset.has(m.code) ? " checked" : ""}> <b>${E(m.code)}</b> ${E(m.name)}</label>`).join("")}</div>`;
+  else { const dm = (m, h) => m.complete ? `<span class="mute">${h}</span>` : h;
+    mb.innerHTML = table([["Milestone", m => dm(m, `<b>${E(m.code)}</b> ${E(m.name)}`)], ["Baseline", m => dm(m, ft(m.bl_finish))], ["Forecast / actual", m => dm(m, ft(m.finish) + (m.complete ? " ✓" : ""))], ["vs baseline (d)", m => m.complete ? dm(m, dd(m.var_bl)) : late(m.var_bl), "n"], ["vs last month (d)", m => m.complete ? dm(m, dd(m.var_prev)) : late(m.var_prev), "n"], ["", m => m.complete ? `<span class="rag Grey">Done</span>` : rag(m.rag)]], fm, "compact"); }
+  const xb = $("#xbody"); const A = [["Activity ID", a => E(a.code)], ["Activity", a => E(a.name)]]; const yes = v => v ? `<span class="rag Amber">yes</span>` : "";
+  const k = x.kpis;
+  if (S.xsub === "milestones") xb.innerHTML = table([["ID", m => `<b>${E(m.code)}</b>`], ["Milestone", m => m.is_completion ? `<b>${E(m.name)}</b>` : E(m.name)], ["Status", m => E(m.status)], ["Original BL", m => ft(m.ob_finish)], ["Active BL", m => ft(m.bl_finish)],
+      ["Last month", m => ft(m.prev_finish)], ["Forecast / actual", m => ft(m.finish)], ["vs active BL (d)", m => late(m.var_bl), "n"], ["vs original (d)", m => late(m.var_ob), "n"], ["vs last month (d)", m => late(m.var_prev), "n"], ["RAG", m => rag(m.rag)]], x.milestones) +
+    `<p class="small mute">All key milestones in schedule order. Days are calendar days; positive = later.</p>`;
+  else if (S.xsub === "cp") { const dp = x.driving_path; const b = x.previous ? "var_prev" : "var_bl";
+    xb.innerHTML = `<div class="kpis"><div><b>${k.critical}</b><span>Critical activities</span></div><div><b>${x.critical_joined.length}</b><span>Joined this month</span></div><div><b>${x.critical_left.length}</b><span>Left this month</span></div><div><b>${dp.length}</b><span>Activities driving ${E(cc)}</span></div></div>
+    <h3>Path driving ${E(cc)} (${dp.length})</h3>` + (dp.length ? `<p class="small mute">Traced back from ${E(cc)} through each activity's driving predecessor. ${dp[0] ? "It starts at " + E(dp[0].code) + (x.driving_end === "data date" ? ", which has not started although it could, so it moves with the data date." : x.driving_end === "in progress" ? ", which is in progress." : " (" + E(x.driving_end) + ").") : ""} "Added" = days this activity added to the path ${x.previous ? "since last month" : "vs the baseline"}.</p>` +
+      table([...A, ["Phase", a => E(a.phase)], ["Status", a => E(a.status)], ["Link", a => a.via ? E(a.via.type + (a.via.lag ? " " + (a.via.lag > 0 ? "+" : "") + a.via.lag : "")) : "start"], ["Start", a => ft(a.start)], ["Finish", a => ft(a.finish)],
+        [x.previous ? "vs last month (d)" : "vs baseline (d)", a => late(a[b]), "n"], ["Added (d)", a => nn(a.introduced) && a.introduced >= 2 ? `<b class="late">+${a.introduced}</b>` : "", "n"], ["Float (wd)", a => a.total_float ?? "", "n"]], dp) : `<p class="note">${E(cc)} is complete or has no driving logic.</p>`) +
+    `<h3>All critical activities (${x.critical_path.length})</h3><p class="small mute">${E(x.current.meta.critical_rule)}, in date order. "New" = not critical last month.</p>` +
+    table([...A, ["Phase", a => E(a.phase)], ["Start", a => ft(a.start)], ["Finish", a => ft(a.finish)], ["Baseline finish", a => ft(a.bl_finish)], ["vs baseline (d)", a => late(a.var_bl), "n"], ["vs last month (d)", a => late(a.var_prev), "n"],
+      ["Float (wd)", a => nn(a.total_float) ? a.total_float : "", "n"], ["New", a => a.new_on_critical_path ? `<span class="rag Amber">new</span>` : ""]], x.critical_path) +
+    (x.critical_left.length ? `<h3>Left the critical path this month (${x.critical_left.length})</h3>` + table([...A, ["Phase", a => E(a.phase)], ["Finish", a => ft(a.finish)], ["Float (wd)", a => a.total_float ?? "", "n"]], x.critical_left) : ""); }
+  else if (S.xsub === "slips") xb.innerHTML = `<p class="small mute">Activities later than the active baseline, top ${x.settings.xer_top_slips} per phase.</p>` +
+    (x.slips.length ? table([["Phase", a => E(a.phase)], ...A, ["Status", a => E(a.status)], ["Baseline finish", a => ft(a.bl_finish)], ["Finish", a => ft(a.finish)], ["vs baseline (d)", a => late(a.var_bl), "n"], ["vs last month (d)", a => late(a.var_prev), "n"], ["Float (wd)", a => a.total_float ?? "", "n"]], x.slips) : `<p class="note good">No activity is later than the active baseline.</p>`);
+  else if (S.xsub === "float") { const ft2 = [...A, ["Phase", a => E(a.phase)], ["Finish", a => ft(a.finish)], ["Float last month", a => a.prev_float ?? "", "n"], ["Float now", a => a.total_float ?? "", "n"], ["Change", a => a.float_change ?? "", "n"]];
+    const nc = M.sortBy(x.acts.filter(a => !a.complete && !a.critical && nn(a.total_float) && a.total_float >= 0 && a.total_float <= x.settings.xer_near_critical_days), (p, q) => p.total_float - q.total_float || (p.finish ?? 0) - (q.finish ?? 0));
+    xb.innerHTML = `<h3>Near-critical – float up to ${x.settings.xer_near_critical_days} working days (${nc.length})</h3><p class="small mute">These become critical with a small delay.</p>` + (nc.length ? table(ft2, nc) : `<p class="note good">None.</p>`) +
+      `<h3>Float erosion – lost ≥ ${x.settings.xer_float_drop_days} working days since last month (${x.float_erosion.length})</h3>` + (x.previous ? (x.float_erosion.length ? table(ft2, x.float_erosion) : `<p class="note good">None.</p>`) : `<p class="note">Needs a previous monthly update.</p>`) +
+      `<h3>Negative float (${x.negative_float.length})</h3>` + (x.negative_float.length ? table(ft2, x.negative_float) : `<p class="note good">None.</p>`) +
+      `<p class="small mute">Total float is measured to the schedule's own finish. If the completion milestone has no constraint, a late completion does not show as negative float – compare the dates with the baseline instead.</p>`; }
+  else if (S.xsub === "rel") { const R = x.relations; const kinds = []; R.forEach(r => { if (!kinds.includes(r.change)) kinds.push(r.change); }); const risky = R.filter(r => r.risk);
+    const rows = relPick === "Risky" ? risky : relPick === "All" ? R : R.filter(r => r.change === relPick);
+    const other = x.logic.filter(r => !/^Relationship|^Lag|^Original duration/.test(r.change));
+    xb.innerHTML = `<p class="small mute">Changes compared with the ${E(x.logic_basis)}. A change is flagged when it removes or overlaps logic (deleted, changed to SS/SF, lag reduced) on the critical or near-critical path, overlaps procurement and construction, or leaves an activity without a link.</p>` +
+      (R.length ? `<p>${kinds.map(t => `<b>${R.filter(r => r.change === t).length}</b> ${E(t.toLowerCase())}`).join(" · ")} · <b class="${risky.length ? "late" : ""}">${risky.length}</b> flagged</p>
+      <p class="row"><label>Show <select id="rk"><option value="Risky"${relPick === "Risky" ? " selected" : ""}>Flagged only</option><option${relPick === "All" ? " selected" : ""}>All</option>${kinds.map(t => `<option${t === relPick ? " selected" : ""}>${E(t)}</option>`).join("")}</select></label></p>` +
+      (rows.length ? table([["Change", r => E(r.change)], ["Predecessor", r => `<b>${E(r.pred)}</b> ${E(r.pred_name)}`], ["Successor", r => `<b>${E(r.activity)}</b> ${E(r.name)}`], ["Before", r => E(r.before)], ["After", r => E(r.after)], ["Flag", r => r.risk ? `<span class="rag ${r.risk === "Open end created" ? "Red" : "Amber"}">${E(r.risk)}</span>` : ""]], rows.slice(0, 400)) + (rows.length > 400 ? `<p class="small mute">First 400 of ${rows.length}; all are in the Excel report.</p>` : "") : `<p class="note good">None flagged.</p>`)
+      : `<p class="note good">No relationship changes.</p>`) +
+      `<h3>Other changes (${other.length})</h3>` + (other.length ? table([["Change", r => E(r.change)], ["Activity ID", r => E(r.activity)], ["Activity", r => E(r.name)], ["Before", r => E(r.before)], ["After", r => E(r.after)]], other) : `<p class="note good">No activities added or deleted, and no constraint, calendar or name changes.</p>`);
+    if ($("#rk")) $("#rk").onchange = e => { relPick = e.target.value; again(); }; }
+  else if (S.xsub === "dur") { const dcol = [...A, ["Phase", a => E(a.phase)], ["Status", a => E(a.status)], ["Baseline (wd)", a => a.bl_dur ?? "", "n"], ["Now (wd)", a => a.orig_dur ?? "", "n"], ["Change (wd)", a => dd(a.dur_diff), "n"], ["Critical / near", a => yes(a.crit_now)]];
+    xb.innerHTML = `<p class="small mute">Remaining activities only; original durations in working days. "Critical / near" = on the critical path or float up to ${x.settings.xer_near_critical_days} wd.</p>
+    <h3>Longer than the baseline (${x.dur_up.length})</h3>` + (x.dur_up.length ? table(dcol, x.dur_up) : `<p class="note good">None.</p>`) +
+    `<h3>Shorter than the baseline (${x.dur_down.length})</h3>` + (x.dur_down.length ? table(dcol, x.dur_down) : `<p class="note good">None.</p>`) +
+    `<h3>Changed since last month (${x.month_dur.length})</h3>` + (x.previous ? (x.month_dur.length ? table([["Activity ID", r => E(r.activity)], ["Activity", r => E(r.name)], ["Before (wd)", r => E(r.before), "n"], ["After (wd)", r => E(r.after), "n"], ["Change (wd)", r => dd(r.days), "n"], ["Critical / near", r => yes(r.crit_now)]], x.month_dur) : `<p class="note good">None.</p>`) : `<p class="note">Needs a previous monthly update.</p>`) +
+    `<h3>Remaining duration cut without progress (${x.rem_cut.length})</h3><p class="small mute">Remaining duration fell since last month while % complete did not rise – the finish was pulled in on paper.</p>` +
+    (!x.previous ? `<p class="note">Needs a previous monthly update.</p>` : !x.rem_available ? `<p class="note warn">These schedules were stored before this check existed. Remove and upload them again to enable it.</p>` :
+      x.rem_cut.length ? table([...A, ["Phase", a => E(a.phase)], ["% last month", a => a.prev_pct, "n"], ["% now", a => a.pct, "n"], ["Remaining last month (wd)", a => a.prev_rem, "n"], ["Remaining now (wd)", a => a.rem_dur, "n"], ["Change", a => dd(a.rem_diff), "n"], ["Critical / near", a => yes(a.crit_now)]], x.rem_cut) : `<p class="note good">None.</p>`); }
+  else if (S.xsub === "prog") xb.innerHTML = table([["Phase", r => E(r.phase)], ["Planned %", r => r.planned_pct ?? "—", "n"], ["Actual %", r => r.actual_pct ?? "—", "n"], ["Gap (pts)", r => nn(r.gap_pts) ? `<span class="${r.gap_pts < 0 ? "late" : "ok"}">${r.gap_pts > 0 ? "+" : ""}${r.gap_pts}</span>` : "—", "n"],
+      ["Planned to finish", r => r.planned_to_finish, "n"], ["…finished", r => r.finished_of_those, "n"], ["Started / planned to start", r => r.started_total + " / " + r.planned_to_start, "n"], ["BEI", r => r.bei ?? "—", "n"]], x.progress_by_phase.concat([{ phase: "Total", ...p }])) +
+    `<p class="small mute">Planned % = how far each baseline activity should be by the data date (straight line between its baseline dates); actual % = physical % complete in the update; both weighted by baseline duration. The official % is in the progress report.</p>`;
+  else if (S.xsub === "quality") { const names = Object.keys(x.quality_detail).filter(n => x.quality_detail[n].length); if (!names.includes(qPick)) qPick = names[0] || "";
+    const det = qPick ? x.quality_detail[qPick] : []; const cols = det.length ? Object.keys(det[0]).filter(c => !["sig", "holiday_years"].includes(c)) : [];
+    xb.innerHTML = table([["Check", q => `<b>${E(q.check)}</b>`], ["Rule", q => E(q.rule)], ["Count", q => q.count, "n"], ["Out of", q => E(q.out_of)], ["%", q => q.pct ?? "", "n"], ["Result", q => `<span class="rag ${RES[q.result]}">${q.result}</span>`]], x.quality) +
+      (names.length ? `<p class="row"><label>Show the items for <select id="qp">${names.map(n => `<option${n === qPick ? " selected" : ""}>${E(n)}</option>`).join("")}</select></label></p>` +
+      table(cols.map(cn => [cn.replace(/_/g, " "), r => { const v = r[cn]; return /start|finish|date/.test(cn) && typeof v === "number" ? ft(v) : E(v ?? ""); }]), det.slice(0, 300)) : "");
+    if ($("#qp")) $("#qp").onchange = e => { qPick = e.target.value; again(); }; }
+  else if (S.xsub === "dates") xb.innerHTML = `<h3>Date issues (${x.date_issues.length})</h3>` + (x.date_issues.length ? table([["Activity ID", r => E(r.code)], ["Activity", r => E(r.name)], ["Issue", r => E(r.issue)], ["Date", r => ft(r.date)]], x.date_issues) : `<p class="note good">No actual dates after the data date and no remaining work scheduled before it.</p>`) +
+    `<h3>Calendar findings (${x.cal_issues.length})</h3><p class="small mute">Expected working week: Engineering ${x.settings.xer_wd_engineering} days, Procurement ${x.settings.xer_wd_procurement}, Construction ${x.settings.xer_wd_construction} (change in Thresholds). Engineering and construction calendars need public holidays for every remaining year.</p>` +
+    (x.cal_issues.length ? table([["Finding", r => E(r.kind)], ["Calendar", r => E(r.calendar)], ["Used by", r => E(r.family ? r.activities + " " + r.family : r.activities)], ["Detail", r => E(r.detail)]], x.cal_issues) : `<p class="note good">No calendar findings.</p>`) +
+    `<h3>Calendars</h3>` + table([["Calendar", c => E(c.calendar)], ["Working week", c => E(c.working_week || "—")], ["Hours/day", c => c.hours_per_day, "n"], ["Activities", c => c.activities, "n"], ["Holidays up to", c => c.holidays_defined_up_to ?? "—", "n"], ["Years without holidays", c => E(c.years_without_holidays)]], x.current.calendars) +
+    `<h3>Data-quality notes</h3>` + (x.current.issues.length ? table([["Severity", i => E(i.severity)], ["Category", i => E(i.category)], ["Note", i => E(i.message)]], x.current.issues) : `<p class="note good">No problems found in the file.</p>`);
+  else if (S.xsub === "comments") renderComments(xb, x, hist[i].row.id);
+  else { xb.innerHTML = `<p>Monthly schedule report for ${E(proj().name)}, data date ${M.fmtY(x.current.data_date)}.</p><div class="row"><button class="pri" id="xxls" type="button">Download Excel report</button><button class="pri" id="xpdf" type="button">Download PDF report</button></div><p id="exmsg" class="small mute"></p>`;
+    $("#xxls").onclick = () => saveOut(`Schedule report ${proj().name} ${M.iso(x.current.data_date)}.xlsx`, async () => xExcel(x, H, i, await loadComments(x, hist[i].row.id)));
+    $("#xpdf").onclick = () => saveOut(`Schedule report ${proj().name} ${M.iso(x.current.data_date)}.pdf`, () => xPdf(x, H, i)); }
+}
+async function saveOut(name, make) {
+  const msg = $("#exmsg"); msg.textContent = "Preparing…";
+  try { if (!S.dl && STANDALONE) S.dl = { save: async ({ filename, data }) => saveFile(filename, data) };
+    if (!S.dl && window.claude && window.claude.use) S.dl = await window.claude.use("downloads");
+    if (!S.dl) { msg.textContent = "Downloads are not available in this view."; return; }
+    name = name.replace(/[^\w .-]+/g, "_"); await S.dl.save({ filename: name, data: await make() }); msg.textContent = "Saved: " + name; }
+  catch (e) { msg.textContent = e.code === "declined" ? "Download cancelled." : "Could not create the file: " + (e.message || e.code); }
+}
+// ---------------------------------------------------------------- review comments to the contractor (per monthly update)
+const quietSet = async (path, data) => { if (S.memory) { await dev.put(path, data); mem[path] = data; return; } await S.db.doc(path).set(data); };
+function autoComments(x) {
+  const cc = x.completion.code || "the completion", out = []; const add = (key, area, ref, text) => out.push({ key, area, ref, text, include: true, status: "Open", reply: "", auto: true });
+  const c = x.completion;
+  if (nn(c.var_bl) && c.var_bl > 0) add("comp", "Completion", c.code, `${cc} is forecast on ${ft(c.forecast)}, ${c.var_bl} days later than the baseline (${ft(c.active_baseline)})${nn(c.var_prev) && c.var_prev > 0 ? " and " + c.var_prev + " days later than last month" : ""}. Submit a recovery plan with the actions and dates needed to recover the delay.`);
+  x.alerts.filter(a => a.area === "Critical path").forEach((a, j) => add("cp" + j, "Critical path", c.code, a.text + " Correct the logic in the next update."));
+  x.causes.forEach(k => { const a = x.driving_path.find(p => p.code === k.code) || {};
+    add("cause|" + k.code, "Delay cause", k.code, a.code === (x.driving_path[0] || {}).code && x.driving_end === "data date" ? `${k.code} '${k.name}' has not started although its predecessors allow it, and it now drives ${cc} (${k.days > 0 ? "+" : ""}${k.days} days ${x.previous ? "this month" : "vs baseline"}). Give the reason it has not started and a firm start date.`
+      : a.started && !a.complete ? `${k.code} '${k.name}' is ${a.pct}% complete and added ${k.days} days to the path driving ${cc}. Give the reason and the recovery actions.`
+      : `${k.code} '${k.name}' added ${k.days} days to the path driving ${cc}. Explain the cause and the recovery plan.`); });
+  for (const r of x.relations.filter(r => r.risk)) { const link = `${r.pred} → ${r.activity}`; const key = "rel|" + r.pred + "|" + r.activity + "|" + r.change;
+    if (r.risk === "Open end created") add(key, "Relationships", link, `Deleting the relationship ${link} (${r.before}) left an activity without a predecessor or successor. Restore the logic.`);
+    else if (r.risk === "Procurement → construction overlap") add(key, "Relationships", link, `${link} was changed from ${r.before} to ${r.after}. Installation cannot start before the material is delivered: restore ${r.before.split(" ")[0]} or justify.`);
+    else if (r.change === "Relationship deleted") add(key, "Relationships", link, `The relationship ${link} (${r.before}) was deleted on the critical / near-critical path. Justify the deletion or reinstate it.`);
+    else if (r.change === "Relationship type changed") add(key, "Relationships", link, `The relationship ${link} was changed from ${r.before} to ${r.after} on the critical / near-critical path. Justify the overlap (extra resources or method) or restore ${r.before.split(" ")[0]}.`);
+    else add(key, "Relationships", link, `The lag on ${link} was reduced (${r.before} → ${r.after}) on the critical / near-critical path. Justify the change.`); }
+  x.dur_down.filter(a => a.crit_now).forEach(a => add("dd|" + a.code, "Durations", a.code, `${a.code} '${a.name}': duration reduced from ${a.bl_dur} to ${a.orig_dur} working days vs the baseline, on the critical / near-critical path. Justify the shorter duration (basis, resources).`));
+  x.dur_up.filter(a => a.crit_now).forEach(a => add("du|" + a.code, "Durations", a.code, `${a.code} '${a.name}': duration increased from ${a.bl_dur} to ${a.orig_dur} working days vs the baseline. Explain the reason and the impact on ${cc}.`));
+  x.month_dur.filter(r => r.crit_now && !x.dur_down.concat(x.dur_up).some(a => a.code === r.activity && a.crit_now)).forEach(r => add("dm|" + r.activity, "Durations", r.activity, `${r.activity} '${r.name}': duration changed from ${r.before} to ${r.after} working days since last month. Justify the change.`));
+  x.rem_cut.filter(a => a.crit_now).forEach(a => add("rc|" + a.code, "Durations", a.code, `${a.code} '${a.name}': remaining duration reduced from ${a.prev_rem} to ${a.rem_dur} working days with no progress (${a.pct}% complete). Justify or correct.`));
+  const cal = new Map(); x.cal_issues.forEach(k => { const key = k.kind + "|" + (k.kind === "Activity moved calendar" ? "" : k.calendar); if (!cal.has(key)) cal.set(key, []); cal.get(key).push(k); });
+  for (const [key, l] of cal) { const k = l[0];
+    if (k.kind === "Missing holidays") add("cal|" + key, "Calendars", k.calendar, `Calendar '${k.calendar}' (${l.map(i => i.activities + " " + i.family).join(", ")} activities): ${k.detail} Add the public holidays for every remaining year.`);
+    else if (k.kind === "Working week") add("cal|" + key, "Calendars", k.calendar, `Calendar '${k.calendar}': ${l.map(i => i.activities + " " + i.family + " activities").join(", ")} use it. ${l.map(i => i.detail).join(" ")} Assign the correct calendar or justify.`);
+    else if (k.kind === "Changed since last month") add("cal|" + key, "Calendars", k.calendar, `Calendar '${k.calendar}' was changed since last month: ${k.detail} Justify the change.`);
+    else add("cal|moved", "Calendars", l.length + " activities", `${l.length} activit${l.length > 1 ? "ies were" : "y was"} moved to another calendar since last month (${l.slice(0, 5).map(i => i.detail.split(" '")[0]).join(", ")}${l.length > 5 ? "…" : ""}). Justify.`); }
+  x.quality.filter(q => q.result === "Fail").forEach(q => { const d = (x.quality_detail[q.check] || []).slice(0, 5).map(r => r.code || (r.pred ? r.pred + "→" + r.succ : r.calendar)).filter(Boolean);
+    add("q|" + q.check, "Schedule quality", q.count + " items", `${q.check}: ${q.count} found (rule: ${q.rule})${d.length ? ", e.g. " + d.join(", ") : ""}. Correct them or justify each one.`); });
+  if (x.date_issues.length) add("dates", "Dates", x.date_issues.length + " activities", `${x.date_issues.length} activities have actual dates after the data date or remaining work before it (e.g. ${x.date_issues.slice(0, 5).map(r => r.code).join(", ")}). Correct the progress update.`);
+  if (x.kpis.negative_float) add("negf", "Float", x.kpis.negative_float + " activities", `${x.kpis.negative_float} remaining activities have negative float. Provide a recovery plan.`);
+  return out;
+}
+async function loadComments(x, rowId) {
+  const saved = (await store.get("schedcomments/" + rowId)) || { items: [] }; const byKey = new Map(saved.items.map(i => [i.key, i]));
+  const items = autoComments(x).map(a => byKey.has(a.key) ? { ...a, ...byKey.get(a.key) } : a);
+  saved.items.filter(i => !i.auto || !items.some(a => a.key === i.key)).forEach(i => { if (!i.auto) items.push(i); });
+  return { items, saved_at: saved.saved_at || null };
+}
+let cmTimer = null;
+async function renderComments(xb, x, rowId) {
+  xb.innerHTML = `<p class="mute">Preparing the comments…</p>`;
+  const C = await loadComments(x, rowId); const it = C.items;
+  const save = () => { clearTimeout(cmTimer); $("#cmmsg").textContent = "Saving…"; cmTimer = setTimeout(async () => { try { await quietSet("schedcomments/" + rowId, { items: it, saved_at: new Date().toISOString() }); $("#cmmsg").textContent = "Saved."; } catch (e) { $("#cmmsg").textContent = "Could not save (" + (e.code || e.message) + ")."; } }, 500); };
+  const draw = () => { let n = 0;
+    xb.innerHTML = `<p class="small mute">Comments for the contractor on the ${M.fmtY(x.current.data_date)} update, written from the analysis. Edit any text, untick what you don't want to send, add your own, and record the contractor's response and status. Changes are saved automatically.</p>
+    <div class="row"><button class="pri" type="button" id="cmxls">Download Excel</button><button class="pri" type="button" id="cmpdf">Download PDF</button><button type="button" id="cmcopy">Copy as text</button><button type="button" id="cmadd">Add a comment</button></div><p id="cmmsg" class="small mute">${it.filter(i => i.include).length} of ${it.length} comments included · ${it.filter(i => i.include && i.status !== "Closed").length} open</p><p id="exmsg" class="small mute"></p>
+    ${it.map((i, j) => `<div class="cm${i.include ? "" : " off"}"><div class="cmh"><label><input type="checkbox" data-inc="${j}"${i.include ? " checked" : ""}> <b>${i.include ? "#" + (++n) : "not sent"}</b></label> <span class="rag Grey">${E(i.area)}</span> <span class="small mute">${E(i.ref || "")}</span>
+      <select data-st="${j}" aria-label="Status">${["Open", "Closed"].map(s => `<option${s === i.status ? " selected" : ""}>${s}</option>`).join("")}</select>${i.auto ? "" : ` <button type="button" class="lnk" data-rm="${j}">Remove</button>`}</div>
+      <textarea data-txt="${j}" rows="3" aria-label="Comment">${E(i.text)}</textarea><textarea data-rep="${j}" rows="2" placeholder="Contractor response" aria-label="Contractor response">${E(i.reply || "")}</textarea></div>`).join("")}`;
+    xb.querySelectorAll("[data-inc]").forEach(b => b.onchange = () => { it[b.dataset.inc].include = b.checked; save(); draw(); });
+    xb.querySelectorAll("[data-st]").forEach(b => b.onchange = () => { it[b.dataset.st].status = b.value; save(); });
+    xb.querySelectorAll("[data-txt]").forEach(b => b.oninput = () => { it[b.dataset.txt].text = b.value; save(); });
+    xb.querySelectorAll("[data-rep]").forEach(b => b.oninput = () => { it[b.dataset.rep].reply = b.value; save(); });
+    xb.querySelectorAll("[data-rm]").forEach(b => b.onclick = () => { it.splice(+b.dataset.rm, 1); save(); draw(); });
+    $("#cmadd").onclick = () => { it.push({ key: "u" + uid(), area: "General", ref: "", text: "", include: true, status: "Open", reply: "", auto: false }); save(); draw(); const t = xb.querySelectorAll("[data-txt]"); t[t.length - 1].focus(); };
+    const sel = () => it.filter(i => i.include); const nm = `Comments to contractor ${proj().name} ${M.iso(x.current.data_date)}`;
+    $("#cmxls").onclick = () => saveOut(nm + ".xlsx", () => { const wb = XLSX.utils.book_new(); const ws = XLSX.utils.json_to_sheet(sel().map((i, j) => ({ No: j + 1, Area: i.area, Reference: i.ref, Comment: i.text, "Contractor response": i.reply, Status: i.status })));
+      ws["!cols"] = [{ wch: 5 }, { wch: 16 }, { wch: 18 }, { wch: 90 }, { wch: 50 }, { wch: 9 }]; XLSX.utils.book_append_sheet(wb, ws, "Comments"); return new Uint8Array(XLSX.write(wb, { type: "array", bookType: "xlsx" })); });
+    $("#cmpdf").onclick = () => saveOut(nm + ".pdf", async () => {
+      if (!window.jspdf) { await loadScript("https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"); await loadScript("https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"); }
+      const W = v => v == null ? "" : String(v).replace(/≤/g, "<=").replace(/≥/g, ">=").replace(/→/g, "->").replace(/[^\x00-\xFF–—‘’“”•…€]/g, "?");
+      const doc = new window.jspdf.jsPDF({ orientation: "landscape", unit: "mm", format: "a4" }); doc.setFontSize(15); doc.text(W("Comments on the monthly schedule update – " + proj().name), 10, 14);
+      doc.setFontSize(9); doc.text(W(`Data date ${M.fmtY(x.current.data_date)} · file ${x.current.file_name} · ${compLine(x)}`), 10, 20);
+      doc.autoTable({ head: [["No", "Area", "Reference", "Comment", "Contractor response", "Status"]], body: sel().map((i, j) => [j + 1, i.area, i.ref, i.text, i.reply, i.status].map(W)), startY: 24, theme: "grid",
+        styles: { fontSize: 8, cellPadding: 1.5, valign: "top" }, headStyles: { fillColor: [17, 19, 24] }, columnStyles: { 0: { cellWidth: 9 }, 1: { cellWidth: 26 }, 2: { cellWidth: 30 }, 3: { cellWidth: 120 }, 4: { cellWidth: 75 }, 5: { cellWidth: 17 } }, margin: { left: 10, right: 10 } });
+      return doc.output("arraybuffer"); });
+    $("#cmcopy").onclick = async () => { const t = `Comments on the monthly schedule update – ${proj().name}, data date ${M.fmtY(x.current.data_date)}\n\n` + sel().map((i, j) => `${j + 1}. [${i.area}${i.ref ? " – " + i.ref : ""}] ${i.text}`).join("\n\n");
+      try { await navigator.clipboard.writeText(t); $("#exmsg").textContent = "Copied. Paste it into your email."; } catch (e) { $("#exmsg").innerHTML = `<textarea rows="8" style="width:100%">${E(t)}</textarea><br>Select the text above and copy it.`; } };
+  };
+  draw();
+}
+const compLine = x => { const c = x.completion; return c.code ? `${c.code} forecast ${ft(c.forecast)} (${nn(c.var_bl) ? (c.var_bl > 0 ? "+" : "") + c.var_bl + " d vs baseline" : ""})` : ""; };
+const DEF_TXT = x => [["RAG (milestones and completion)", `Green = on or before the active baseline; Amber = ${x.settings.xer_amber_days}–${x.settings.xer_red_days} d later; Red = more than ${x.settings.xer_red_days} d later. Overall = rating of the completion milestone.`],
+  ["Active baseline", "The latest approved re-baseline in force on the update's data date (else the original baseline)."], ["Days", "Date differences are calendar days (positive = later). Float and durations are working days of each activity's calendar."],
+  ["Critical", "The schedule's own definition: " + x.current.meta.critical_rule + "."], ["Float erosion", `Total float reduced by ${x.settings.xer_float_drop_days} working days or more since last month.`],
+  ["Progress", "Duration-weighted from the schedule (active baseline durations as weights). The official % is in the progress report."], ["BEI", "Activities finished ÷ activities the baseline planned to finish by the data date (target ≥ 0.95)."],
+  ["Quality check result", `Fail = a rule that allows no exceptions is broken, or more than ${x.settings.xer_quality_pct}% break it; Warning = some break it; Pass = none.`]];
+const actRow = a => ({ "Activity ID": a.code, Activity: a.name, Phase: a.phase, Status: a.status, Start: ft(a.start), Finish: ft(a.finish), "Baseline finish": ft(a.bl_finish), "vs baseline (d)": a.var_bl, "vs last month (d)": a.var_prev, "Total float (wd)": a.total_float, "Float last month (wd)": a.prev_float, "Float change (wd)": a.float_change });
+function xExcel(x, H, i, C) {
+  const wb = XLSX.utils.book_new(); const add = (rows, name) => { const ws = Array.isArray(rows[0]) ? XLSX.utils.aoa_to_sheet(rows) : XLSX.utils.json_to_sheet(rows.length ? rows : [{ "": "none" }]); XLSX.utils.book_append_sheet(wb, ws, name); };
+  add([["Project", proj().name], ["Data date", M.fmtY(x.current.data_date)], ["File", x.current.file_name], ["Active baseline", blLabel(x.bl_info)], ["Previous update", x.previous ? x.previous.file_name : "— (first update)"], [""],
+    ["Completion", (x.completion.code || "") + " " + (x.completion.name || "")], ["Forecast", ft(x.completion.forecast)], ["vs active baseline (d)", x.completion.var_bl], ["vs original baseline (d)", x.completion.var_ob], ["vs last month (d)", x.completion.var_prev], ["Rating", x.completion.rag],
+    ["Progress", progLine(x.progress) + " (schedule-based estimate)"], [""], ...x.causes.map((c, j) => ["Cause " + (j + 1), c.text]), [""], ...x.alerts.map(a => ["Alert (" + (a.sev === "Red" ? "high" : "check") + ") – " + a.area, a.text]), [""], ...DEF_TXT(x)], "Summary");
+  add(frontMs(x).map(m => ({ "Activity ID": m.code, Milestone: m.name, Baseline: ft(m.bl_finish), "Forecast / actual": ft(m.finish), "vs baseline (d)": m.var_bl, "vs last month (d)": m.var_prev, RAG: m.complete ? "Done" : m.rag })), "Summary milestones");
+  add(x.milestones.map(m => ({ "Activity ID": m.code, Milestone: m.name, Status: m.status, "Original baseline": ft(m.ob_finish), "Active baseline": ft(m.bl_finish), "Last month": ft(m.prev_finish), "Forecast / actual": ft(m.finish), "vs active baseline (d)": m.var_bl, "vs original (d)": m.var_ob, "vs last month (d)": m.var_prev, RAG: m.rag })), "Milestones");
+  add(x.critical_path.map(a => ({ ...actRow(a), "New on critical path": a.new_on_critical_path ? "yes" : "" })), "Critical path");
+  add(x.slips.map(actRow), "Slipped activities"); add(x.float_erosion.map(actRow), "Float erosion"); add(x.negative_float.map(actRow), "Negative float");
+  add(x.driving_path.map(a => ({ "Activity ID": a.code, Activity: a.name, Phase: a.phase, Status: a.status, Link: a.via ? a.via.type + (a.via.lag ? " " + a.via.lag : "") : "start", Start: ft(a.start), Finish: ft(a.finish), "vs last month (d)": a.var_prev, "vs baseline (d)": a.var_bl, "Added (d)": a.introduced, "Total float (wd)": a.total_float })), "Driving path");
+  add(x.relations.map(r => ({ Change: r.change, Predecessor: r.pred, "Predecessor name": r.pred_name, Successor: r.activity, "Successor name": r.name, Before: r.before, After: r.after, Flag: r.risk })), "Relationships");
+  const drow = (a, what) => ({ What: what, "Activity ID": a.code, Activity: a.name, Phase: a.phase, Status: a.status, "Baseline (wd)": a.bl_dur, "Now (wd)": a.orig_dur, "Change (wd)": a.dur_diff, "Critical / near": a.crit_now ? "yes" : "" });
+  add(x.dur_up.map(a => drow(a, "Longer than baseline")).concat(x.dur_down.map(a => drow(a, "Shorter than baseline")), x.month_dur.map(r => ({ What: "Changed since last month", "Activity ID": r.activity, Activity: r.name, "Baseline (wd)": r.before, "Now (wd)": r.after, "Change (wd)": r.days, "Critical / near": r.crit_now ? "yes" : "" })),
+    x.rem_cut.map(a => ({ What: "Remaining cut without progress", "Activity ID": a.code, Activity: a.name, Phase: a.phase, Status: a.status, "Baseline (wd)": a.prev_rem, "Now (wd)": a.rem_dur, "Change (wd)": a.rem_diff, "Critical / near": a.crit_now ? "yes" : "" }))), "Durations");
+  add(x.logic.filter(r => !/^Relationship|^Lag|^Original duration/.test(r.change)).map(r => ({ Change: r.change, "Activity ID": r.activity, Activity: r.name, Before: r.before, After: r.after })), "Other changes");
+  add(x.cal_issues.map(c => ({ Finding: c.kind, Calendar: c.calendar, "Used by": c.family ? c.activities + " " + c.family : c.activities, Detail: c.detail })), "Calendar findings");
+  add(x.progress_by_phase.concat([{ phase: "Total", ...x.progress }]).map(r => ({ Phase: r.phase, "Planned %": r.planned_pct, "Actual %": r.actual_pct, "Gap (pts)": r.gap_pts, "Planned to finish": r.planned_to_finish, "Finished of those": r.finished_of_those, "Started": r.started_total, "Planned to start": r.planned_to_start, BEI: r.bei })), "Progress by phase");
+  add(x.quality.map(q => ({ Check: q.check, Rule: q.rule, Count: q.count, "Out of": q.out_of, "%": q.pct, Result: q.result })), "Quality check");
+  const det = []; for (const [n, rows] of Object.entries(x.quality_detail)) rows.forEach(r => { const o = { Check: n }; for (const k in r) o[k] = /start|finish|date/.test(k) && typeof r[k] === "number" ? ft(r[k]) : r[k]; det.push(o); });
+  add(det, "Quality details"); add(x.date_issues.map(r => ({ "Activity ID": r.code, Activity: r.name, Phase: r.phase, Issue: r.issue, Date: ft(r.date) })), "Date issues");
+  const mh = H.mh; add(mh.rows.map(r => { const o = { "Activity ID": r.code, Milestone: r.name }; mh.cols.forEach((c, j) => o[c] = ft(r.dates[j])); if (mh.hasLatest) Object.assign(o, { "Current forecast": ft(r.current), Status: r.status, "vs original (d)": r.vs_original, "vs active baseline (d)": r.vs_active }); return o; }), "Milestone history");
+  add(X.trend(H.hist.slice(0, i + 1)).map(t => ({ "Data date": M.fmtY(t.data_date), File: t.file, "Completion forecast": ft(t.completion_forecast), "vs active BL (d)": t.vs_active_baseline_d, "vs original (d)": t.vs_original_d, "vs previous (d)": t.vs_previous_d, Critical: t.critical, "Negative float": t.negative_float, "Planned %": t.planned_pct, "Actual %": t.actual_pct, BEI: t.bei, "Quality fails": t.quality_fail, RAG: t.rag })), "Monthly trend");
+  if (C) add(C.items.filter(c => c.include).map((c, j) => ({ No: j + 1, Area: c.area, Reference: c.ref, Comment: c.text, "Contractor response": c.reply, Status: c.status })), "Contractor comments");
+  add(x.current.calendars.map(({ sig, holiday_years, ...c }) => c), "Calendars"); add(x.current.issues, "Data quality");
+  return new Uint8Array(XLSX.write(wb, { type: "array", bookType: "xlsx" }));
+}
+async function xPdf(x, H, i) {
+  if (!window.jspdf) { await loadScript("https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"); await loadScript("https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"); }
+  const { jsPDF } = window.jspdf; const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
+  const W = v => v == null ? "" : String(v).replace(/≤/g, "<=").replace(/≥/g, ">=").replace(/→/g, "->").replace(/[^\x00-\xFF–—‘’“”•…€]/g, "?");
+  const fill = { Red: [244, 182, 182], Amber: [255, 240, 160], Green: [191, 229, 196], Grey: [221, 221, 221], Fail: [244, 182, 182], Warning: [255, 240, 160], Pass: [191, 229, 196] };
+  let y = 14; const c = x.completion, k = x.kpis, p = x.progress;
+  const T = (head, body, opts = {}) => { doc.autoTable({ head: [head], body: body.map(r => r.map(W)), startY: y, theme: "grid", styles: { fontSize: 7.5, cellPadding: 1.3 }, headStyles: { fillColor: [17, 19, 24] }, margin: { left: 10, right: 10 },
+    didParseCell: d => { if (d.section === "body" && fill[d.cell.raw] && (opts.col == null || d.column.index === opts.col)) d.cell.styles.fillColor = fill[d.cell.raw]; }, ...opts.o }); y = doc.lastAutoTable.finalY + 6; };
+  const sec = t => { if (y > 175) { doc.addPage(); y = 14; } doc.setFontSize(12); doc.text(W(t), 10, y); y += 3; };
+  doc.setFontSize(17); doc.text(W("Monthly schedule report – " + proj().name), 10, y); y += 6; doc.setFontSize(9);
+  doc.text(W(`Data date ${M.fmtY(x.current.data_date)} · ${x.current.file_name} · active baseline: ${blLabel(x.bl_info)} · previous: ${x.previous ? M.fmtY(x.previous.data_date) : "—"}`), 10, y); y += 4;
+  T(["Overall", (c.code || "Completion") + " forecast", "vs active BL (d)", "vs original (d)", "vs last month (d)", "Critical", "Negative float", "Actual / planned %", "BEI", "Quality fails"],
+    [[c.rag || "Grey", ft(c.forecast), c.var_bl ?? "—", c.var_ob ?? "—", c.var_prev ?? "—", k.critical, k.negative_float, (p.actual_pct ?? "—") + " / " + (p.planned_pct ?? "—"), p.bei ?? "—", k.quality_fail]], { col: 0 });
+  const para = (head, lines) => { if (y > 185) { doc.addPage(); y = 14; } doc.setFontSize(10); doc.text(W(head), 10, y); y += 4; doc.setFontSize(8.5);
+    for (const h of lines) { const ln = doc.splitTextToSize(W(h), 275); if (y + ln.length * 3.8 > 200) { doc.addPage(); y = 14; } doc.text(ln, 10, y); y += ln.length * 3.8 + 1; } y += 3; };
+  sec("Key milestones (summary)");
+  T(["ID", "Milestone", "Baseline", "Forecast / actual", "vs baseline", "vs last month", "RAG"], frontMs(x).map(m => [m.code, m.name, ft(m.bl_finish), ft(m.finish), m.var_bl ?? "", m.var_prev ?? "", m.complete ? "Done" : m.rag]), { col: 6 });
+  para("Progress", [progLine(p) + " (schedule-based estimate)"]);
+  para("Why " + (c.code || "the completion") + " moved", x.causes.length ? x.causes.map((k, j) => (j + 1) + ". " + k.text) : ["No single activity on the driving path added 2 days or more."]);
+  para("Alerts", x.alerts.length ? x.alerts.map(a => "• [" + (a.sev === "Red" ? "High" : "Check") + "] " + a.area + ": " + a.text) : ["No alerts."]);
+  sec("1. All key milestones");
+  T(["ID", "Milestone", "Status", "Original BL", "Active BL", "Last month", "Forecast / actual", "vs active BL", "vs original", "vs last month", "RAG"], x.milestones.map(m => [m.code, m.name, m.status, ft(m.ob_finish), ft(m.bl_finish), ft(m.prev_finish), ft(m.finish), m.var_bl ?? "", m.var_ob ?? "", m.var_prev ?? "", m.rag]), { col: 10 });
+  sec("2. Critical path (remaining critical activities in date order)");
+  T(["ID", "Activity", "Phase", "Start", "Finish", "Baseline finish", "vs baseline", "vs last month", "Float (wd)", "New"], x.critical_path.slice(0, 80).map(a => [a.code, a.name, a.phase, ft(a.start), ft(a.finish), ft(a.bl_finish), a.var_bl ?? "", a.var_prev ?? "", a.total_float ?? "", a.new_on_critical_path ? "new" : ""]));
+  sec(`3. Most-delayed activities by phase (top ${x.settings.xer_top_slips} per phase)`);
+  T(["Phase", "ID", "Activity", "Status", "Baseline finish", "Finish", "vs baseline", "vs last month", "Float (wd)"], x.slips.map(a => [a.phase, a.code, a.name, a.status, ft(a.bl_finish), ft(a.finish), a.var_bl, a.var_prev ?? "", a.total_float ?? ""]));
+  sec(`4. Path driving ${c.code || "the completion"} (${x.driving_path.length} activities)`);
+  T(["ID", "Activity", "Phase", "Status", "Link", "Start", "Finish", x.previous ? "vs last month" : "vs baseline", "Added", "Float (wd)"], x.driving_path.map(a => [a.code, a.name, a.phase, a.status, a.via ? a.via.type : "start", ft(a.start), ft(a.finish), a[x.previous ? "var_prev" : "var_bl"] ?? "", a.introduced >= 2 ? "+" + a.introduced : "", a.total_float ?? ""]));
+  const fl = x.relations.filter(r => r.risk); sec(`5. Flagged relationship changes vs the ${x.logic_basis} (${fl.length} of ${x.relations.length})`);
+  if (fl.length) T(["Change", "Predecessor", "Successor", "Successor name", "Before", "After", "Flag"], fl.slice(0, 150).map(r => [r.change, r.pred, r.activity, r.name, r.before, r.after, r.risk]));
+  const dl = x.dur_up.filter(a => a.crit_now).map(a => ["Longer than baseline", a.code, a.name, a.bl_dur, a.orig_dur, a.dur_diff]).concat(x.dur_down.filter(a => a.crit_now).map(a => ["Shorter than baseline", a.code, a.name, a.bl_dur, a.orig_dur, a.dur_diff]), x.rem_cut.filter(a => a.crit_now).map(a => ["Remaining cut, no progress", a.code, a.name, a.prev_rem, a.rem_dur, a.rem_diff]));
+  sec(`6. Duration changes on the critical / near-critical path (${dl.length})`); if (dl.length) T(["What", "ID", "Activity", "Before (wd)", "Now (wd)", "Change"], dl);
+  if (x.cal_issues.length) { sec("7. Calendar findings"); T(["Finding", "Calendar", "Used by", "Detail"], x.cal_issues.map(k => [k.kind, k.calendar, k.family ? k.activities + " " + k.family : k.activities, k.detail])); }
+  sec("8. Progress by phase");
+  T(["Phase", "Planned %", "Actual %", "Gap (pts)", "Planned to finish", "Finished", "Started / planned", "BEI"], x.progress_by_phase.concat([{ phase: "Total", ...p }]).map(r => [r.phase, r.planned_pct ?? "", r.actual_pct ?? "", r.gap_pts ?? "", r.planned_to_finish, r.finished_of_those, r.started_total + " / " + r.planned_to_start, r.bei ?? ""]));
+  sec("9. Schedule quality check");
+  T(["Check", "Rule", "Count", "Out of", "%", "Result"], x.quality.map(q => [q.check, q.rule, q.count, q.out_of, q.pct ?? "", q.result]), { col: 5 });
+  const mh = H.mh; if (mh.rows.length) { sec("10. Milestone history"); T(["ID", "Milestone", ...mh.cols, ...(mh.hasLatest ? ["Current forecast", "vs original", "vs active BL"] : [])], mh.rows.map(r => [r.code, r.name, ...r.dates.map(ft), ...(mh.hasLatest ? [ft(r.current), r.vs_original ?? "", r.vs_active ?? ""] : [])])); }
+  sec("Definitions and thresholds"); doc.setFontSize(8);
+  for (const [a, b] of DEF_TXT(x)) { const ln = doc.splitTextToSize(W(a + ": " + b), 275); if (y > 195) { doc.addPage(); y = 14; } doc.text(ln, 10, y); y += ln.length * 3.6 + 1; }
+  return doc.output("arraybuffer");
+}
+function schedHistory(box, H) {
+  const bl = X.baselines(H.rows); const mh = H.mh; const tr = X.trend(H.hist);
+  box.innerHTML = `<h3>Baselines</h3>` + table([["Type", r => KINDS[r.kind]], ["Data date", r => M.fmtY(r.data_date)], ["Approval date", r => r.approval_date ? M.fmtY(M.fromIso(r.approval_date)) : "—"], ["Reason", r => E(r.reason || "—")], ["Note", r => E(r.note || "")], ["File", r => E(r.file_name)]], bl) +
+    `<p class="small mute">Each monthly update is compared with the latest re-baseline approved on or before its data date; the original baseline is always kept to show total movement.</p>` +
+    `<h3>Milestone history</h3>` + table([["ID", r => E(r.code)], ["Milestone", r => E(r.name)], ...mh.cols.map((c, j) => [c, r => ft(r.dates[j])]), ...(mh.hasLatest ? [["Current forecast", r => ft(r.current)], ["Status", r => E(r.status || "")], ["vs original (d)", r => late(r.vs_original), "n"], ["vs active BL (d)", r => late(r.vs_active), "n"]] : [])], mh.rows) +
+    (tr.length ? `<h3>Monthly trend</h3>` + table([["Data date", t => M.fmtY(t.data_date)], ["Completion forecast", t => ft(t.completion_forecast)], ["vs active BL (d)", t => late(t.vs_active_baseline_d), "n"], ["vs original (d)", t => late(t.vs_original_d), "n"], ["vs previous (d)", t => late(t.vs_previous_d), "n"],
+      ["Critical", t => t.critical, "n"], ["Actual / planned %", t => (t.actual_pct ?? "—") + " / " + (t.planned_pct ?? "—"), "n"], ["BEI", t => t.bei ?? "—", "n"], ["Quality fails", t => t.quality_fail, "n"], ["Rating", t => rag(t.rag)]], tr) : "");
+}
+let spend = null;
+function schedUpload(box) {
+  box.innerHTML = `<p>Choose what you are uploading, then the XER file exported from Primavera P6. The file is read in this browser.</p>
+  <div class="tabs" role="radiogroup">${Object.entries(KINDS).reverse().map(([k, l]) => `<button type="button" data-kind="${k}" aria-pressed="${(S.skind || "update") === k}">${l}</button>`).join("")}</div>
+  <p class="small mute" id="kinfo"></p>
+  <div id="rbf" class="row" hidden><label>Approval date <input type="date" id="appr"></label><label>Reason <select id="reason">${X.REBASELINE_REASONS.map(r => `<option>${r}</option>`).join("")}</select></label><label style="flex:1">Note <input type="text" id="rnote" style="width:100%" placeholder="What changed, approval reference"></label></div>
+  <p class="row"><input type="file" id="xfile" accept=".xer" aria-label="P6 XER file"></p><div id="xres"></div>`;
+  const kind = S.skind || "update";
+  $("#kinfo").textContent = { update: "Compared automatically with the active baseline and the previous monthly update.", baseline: "The approved baseline. Stored permanently and never overwritten (one per project).", rebaseline: "An approved revised schedule. It becomes the active baseline from its approval date; earlier baselines stay saved." }[kind];
+  $("#rbf").hidden = kind !== "rebaseline";
+  box.querySelectorAll("[data-kind]").forEach(b => b.onclick = () => { S.skind = b.dataset.kind; spend = null; schedUpload(box); });
+  $("#xfile").onchange = async e => { const f = e.target.files[0]; if (!f) return; $("#xres").innerHTML = `<p class="note">Reading ${E(f.name)}…</p>`;
+    try { spend = await X.parseXER(new Uint8Array(await f.arrayBuffer()), f.name); xCheckShow(); } catch (er) { spend = null; $("#xres").innerHTML = `<p class="note err">${E(er instanceof X.XERError ? er.message : "The file could not be read: " + er.message)}</p>`; } };
+  ["appr", "reason"].forEach(id => $("#" + id).onchange = () => spend && xCheckShow());
+}
+function xChecks(sch, kind) {
+  const rows = schedRows(S.pid); const errors = [], warnings = []; const appr = $("#appr") ? $("#appr").value : ""; const bl = X.baselines(rows);
+  const dup = rows.find(r => r.file_hash === sch.file_hash); if (dup) errors.push(`This exact file is already stored for this project (${KINDS[dup.kind]}, data date ${M.fmtY(dup.data_date)}, '${dup.file_name}').`);
+  if (!nn(sch.data_date)) errors.push("The schedule has no data date, so it cannot be compared.");
+  if (kind === "baseline" && rows.some(r => r.kind === "baseline")) errors.push("This project already has its original baseline. It is never replaced: upload an approved revision as a Re-baseline.");
+  if (kind === "rebaseline") { if (!bl.length) errors.push("Upload the original baseline first. A re-baseline revises an existing baseline."); if (!appr) errors.push("Enter the approval date of the re-baseline."); }
+  if (kind === "update") { if (!bl.length) errors.push("Upload the approved baseline first, so monthly updates can be compared with it.");
+    else { const same = rows.find(r => r.kind === "update" && r.data_date === sch.data_date); if (same) errors.push(`A monthly update with data date ${M.fmtY(sch.data_date)} is already stored ('${same.file_name}'). Remove it first under Stored schedules if this one replaces it.`);
+      const b0 = rows.find(r => r.id === bl[0].id); if (nn(sch.data_date) && sch.data_date <= b0.data_date) warnings.push(`The data date (${M.fmtY(sch.data_date)}) is not after the baseline data date (${M.fmtY(b0.data_date)}).`); } }
+  if (bl.length && kind !== "baseline" && S.sparts[bl[0].id]) { const ref = new Set(S.sparts[bl[0].id].activities.map(a => a.code)); const mine = sch.activities.map(a => a.code);
+    const share = mine.filter(c => ref.has(c)).length / Math.max(1, mine.length);
+    if (share < 0.5) errors.push(`Only ${Math.round(share * 100)}% of the Activity IDs in this file exist in the project's baseline. It looks like a schedule of another project, so it was not saved.`);
+    else if (share < 0.9) warnings.push(`${Math.round(share * 100)}% of the Activity IDs match the baseline; ${mine.filter(c => !ref.has(c)).length} activities are new.`); }
+  return { errors, warnings, appr };
+}
+async function xCheckShow() {
+  const kind = S.skind || "update"; const bl = X.baselines(schedRows(S.pid)); if (bl.length) await loadSched(bl[0]);
+  const c = xChecks(spend, kind); const m = spend.meta; const comp = X.findCompletion(spend.activities); const cf = comp ? X.byCode(spend).get(comp).finish : null;
+  $("#xres").innerHTML = `<div class="kpis"><div><b>${nn(spend.data_date) ? M.fmtY(spend.data_date) : "—"}</b><span>Data date</span></div><div><b>${m.activities} / ${m.relationships}</b><span>Activities / relationships</span></div><div><b>${ft(cf)}</b><span>${E(comp || "Completion")} forecast</span></div><div><b>${spend.issues.length}</b><span>Data-quality notes</span></div></div>
+  <p class="small"><b>Project in file:</b> ${E(m.project_id_text || "—")} – ${E(m.project_title || "—")} · exported ${E(m.exported_on)} by ${E(m.exported_by || "—")}</p>
+  ${c.errors.map(x => `<p class="note err">${E(x)}</p>`).join("")}${c.warnings.map(x => `<p class="note warn">${E(x)}</p>`).join("")}
+  <div class="row"><button class="pri" id="xsave" type="button"${c.errors.length ? " disabled" : ""}>Save as ${KINDS[kind]}</button></div>`;
+  $("#xsave").onclick = async () => {
+    const cc = xChecks(spend, kind); if (cc.errors.length) return; $("#xsave").disabled = true;
+    try { const id = uid(); const txt = JSON.stringify(X.pack(spend)); const N = 200000; const n = Math.max(1, Math.ceil(txt.length / N));
+      for (let j = 0; j < n; j++) await store.set("scheddata/" + id + "-" + j, { s: txt.slice(j * N, (j + 1) * N) });
+      await store.set("schedules/" + id, { pid: S.pid, kind, file_name: spend.file_name, file_hash: spend.file_hash, data_date: spend.data_date, approval_date: kind === "rebaseline" ? cc.appr : null,
+        reason: kind === "rebaseline" ? $("#reason").value : null, note: kind === "rebaseline" ? $("#rnote").value.trim() : null, chunks: n, uploaded_at: new Date().toISOString() });
+      S.sparts[id] = X.unpack(JSON.parse(txt)); spend = null; S.xupd = null; S.xKey = "";
+      $("#xres").innerHTML = `<p class="note good">Saved. Open <b>Monthly analysis</b> to see the results.</p>`; $("#xfile").value = ""; }
+    catch (er) { $("#xsave").disabled = false; status("Saving failed (" + (er.code || er.message) + ").", "err"); }
+  };
+}
+function schedStored(box, rows) {
+  const list = M.sortBy(rows, (a, b) => a.data_date - b.data_date);
+  box.innerHTML = list.length ? table([["Type", r => KINDS[r.kind]], ["Data date", r => M.fmtY(r.data_date)], ["Approval date", r => r.approval_date ? M.fmtY(M.fromIso(r.approval_date)) : ""], ["Reason", r => E(r.reason || "")], ["File", r => E(r.file_name)],
+    ["Uploaded", r => E((r.uploaded_at || "").slice(0, 10))], ["", r => `<button type="button" data-xdel="${E(r.id)}">Remove</button>`]], list) : `<p class="mute">No schedules stored yet.</p>`;
+  box.querySelectorAll("[data-xdel]").forEach(b => b.onclick = async () => {
+    const r = rows.find(x => x.id === b.dataset.xdel); if (!r) return;
+    if (r.kind === "baseline" && rows.length > 1) { status("The original baseline cannot be removed while re-baselines or monthly updates depend on it.", "err"); return; }
+    if (!(await confirmBox(`Remove the ${KINDS[r.kind].toLowerCase()} dated ${M.fmtY(r.data_date)} (${r.file_name})?`))) return;
+    try { await store.del("schedules/" + r.id); try { await store.del("schedcomments/" + r.id); } catch (e) {} for (let j = 0; j < (r.chunks || 1); j++) await store.del("scheddata/" + r.id + "-" + j); delete S.sparts[r.id]; S.xKey = ""; S.xupd = null; }
+    catch (e) { status("Could not remove it (" + (e.code || e.message) + ").", "err"); }
+  });
+}
 
 route(); connect();
 }
