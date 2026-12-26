@@ -2560,9 +2560,19 @@ const compLine = x => { const c = x.completion; return c.code ? `${c.code} forec
 // ---------------------------------------------------------------- schedule check (baseline review) and MPTR link
 async function saveProj(fields) { const pr = proj(); const { id: _i, ...rest } = pr; const next = { ...rest, ...fields };
   try { await quietSet("projects/" + pr.id, next); Object.assign(pr, fields); S.xKey = ""; return true; } catch (e) { status("Could not save (" + (e.code || e.message) + ").", "err"); return false; } }
-const RCLS = { Fail: "Red", Warning: "Amber", Pass: "Green", "Not checked": "Grey", Red: "Red", Amber: "Amber", Green: "Green", Missing: "Red", Covered: "Green", Partly: "Amber", "No benchmark": "Grey", Fixed: "Grey", "No anchor": "Grey" };
+const RCLS = { Open: "Red", New: "Amber", Closed: "Green", Fail: "Red", Warning: "Amber", Pass: "Green", "Not checked": "Grey", Red: "Red", Amber: "Amber", Green: "Green", Missing: "Red", Covered: "Green", Partly: "Amber", "No benchmark": "Grey", Fixed: "Grey", "No anchor": "Grey" };
 const pill = r => `<span class="rag ${RCLS[r] || "Grey"}">${E(r)}</span>`;
 const fdy = d => nn(d) ? M.fmt(d) : "—";
+function keyedComments(C, sch, scopeText) {   // review comments with stable keys, to follow them from one revision to the next
+  const out = []; const det = C.detail; const add = (key, area, text) => out.push({ key, area, text });
+  C.rows.filter(x => x.result === "Fail" || x.result === "Warning").forEach(x => { const d = det[x.check] || []; const ex = d.slice(0, 5).map(y => y.code || (y.pred ? y.pred + "→" + y.succ : y.calendar || y.package || y.name)).filter(Boolean);
+    add("crit|" + x.check, x.group, `${x.check}: ${x.count} found (rule: ${x.rule})${ex.length ? ", e.g. " + ex.join(", ") : ""}. Correct or justify.`); });
+  C.sop.filter(x => x.result === "Red").forEach(x => add("sop|" + x.id, "Milestones", `${x.label} (${x.code}) is planned on ${fdy(x.date)}, ${x.diff} days after the target ${fdy(x.target)} (${x.rule}). Bring it forward.`));
+  C.sop.filter(x => x.result === "Missing").forEach(x => add("miss|" + x.id, "Milestones", `${x.label} is not in the schedule. Add it (${x.rule || "key milestone"}).`));
+  C.lead.filter(x => x.result === "Red").forEach(x => add("lead|" + x.key, "Procurement", `Reduce the delivery of ${x.package} to ${x.bench_weeks} weeks from PO (now ${x.weeks} weeks, benchmark: ${x.bench}).`));
+  if ((scopeText || "").trim()) X.scopeMatch(sch, scopeText.split(/\n/)).filter(x => x.result === "Missing").forEach(x => add("scope|" + x.item.toLowerCase(), "Scope", `The schedule does not show the scope item "${x.item}". Add the activities.`));
+  return out;
+}
 let chkPick = "", chkDet = "";
 async function schedCheck(box, rows) {
   if (!rows.length) { box.innerHTML = `<p class="note">Upload the baseline first (Upload schedule).</p>`; return; }
@@ -2570,9 +2580,24 @@ async function schedCheck(box, rows) {
   box.innerHTML = `<p class="mute">Checking…</p>`; const sch = await loadSched(r); const pr = proj(); const ov = { ...(pr.ms_map || {}), __lead: pr.lead_map || {} };
   const C = X.scheduleCheck(sch, S.settings, ov); const cnt = k => C.rows.filter(x => x.result === k).length;
   const ms = sch.activities.filter(a => a.milestone); const scope = pr.scope_text || "";
+  const pi = list.indexOf(r); const prev = pi > 0 ? list[pi - 1] : null; let rev = null;
+  if (prev) { const ps = await loadSched(prev); const Cp = X.scheduleCheck(ps, S.settings, ov); const before = new Map(keyedComments(Cp, ps, scope).map(c => [c.key, c])); const now = keyedComments(C, sch, scope);
+    const nowK = new Set(now.map(c => c.key)); rev = now.map(c => ({ ...c, status: before.has(c.key) ? "Open" : "New", before: before.has(c.key) ? before.get(c.key).text : "" }))
+      .concat([...before.values()].filter(c => !nowK.has(c.key)).map(c => ({ ...c, status: "Closed", before: c.text, text: "" })));
+    const ord = { Open: 0, New: 1, Closed: 2 }; rev.sort((x, y) => ord[x.status] - ord[y.status]); }
+  const revName = x => x ? (x.note || x.file_name) : "";
   box.innerHTML = `<p class="row"><label>Schedule <select id="ckpick">${list.map(x => `<option value="${E(x.id)}"${x.id === r.id ? " selected" : ""}>${E(x.note ? x.note + " – " : "")}${M.fmtY(x.data_date)} – ${E(x.file_name)}</option>`).join("")}</select></label></p>
 
   <div class="kpis"><div><b class="${cnt("Fail") ? "late" : ""}">${cnt("Fail")}</b><span>Failed</span></div><div><b>${cnt("Warning")}</b><span>Warnings</span></div><div><b>${cnt("Pass")}</b><span>Passed</span></div><div><b>${C.sop.filter(x => x.result === "Red").length}</b><span>Milestones later than SOP</span></div></div>
+  ${rev ? (() => { const n = k => rev.filter(x => x.status === k).length; const all = n("Open") + n("Closed");
+    const reply = `Subject: ${pr.name} – review of schedule ${revName(r)} (data date ${M.fmtY(r.data_date)})\n\nDear Sir,\n\nWe have reviewed ${revName(r)} against our comments on ${revName(prev)}. ${n("Closed")} of ${all} comments are closed, ${n("Open")} remain open and ${n("New")} new issues were found.` +
+      (n("Open") ? `\n\nComments still open:\n` + rev.filter(x => x.status === "Open").map((x, j) => `${j + 1}. ${x.text}`).join("\n") : "") + (n("New") ? `\n\nNew comments:\n` + rev.filter(x => x.status === "New").map((x, j) => `${j + 1}. ${x.text}`).join("\n") : "") +
+      `\n\nPlease address these comments and resubmit the schedule.\n\nRegards,`;
+    return `<h3>Revision check: ${E(revName(r))} against the comments on ${E(revName(prev))}</h3>
+    <p class="note ${n("Open") + n("New") ? "warn" : "good"}"><b>${n("Closed")} of ${all} comments closed · ${n("Open")} still open · ${n("New")} new.</b></p>` +
+    table([["Status", x => pill(x.status)], ["Area", x => E(x.area)], ["Comment now", x => E(x.text || "—")], ["On the previous revision", x => E(x.status === "New" ? "—" : x.before)]], rev) +
+    `<h3>Reply to the contractor</h3><textarea id="rvreply" rows="10" style="width:100%;box-sizing:border-box;font:inherit;font-size:15px;padding:10px;border:1px solid var(--line);border-radius:10px">${E(reply)}</textarea>
+    <div class="row"><button class="pri" type="button" id="rvcopy">Copy</button><button type="button" id="rvmail">Open in email</button></div><p id="rvmsg" class="small mute"></p>`; })() : `<p class="small mute">This is the first revision. When the contractor resubmits, upload it here as the next revision: each comment is then marked closed, still open or new.</p>`}
   <h3>Criteria</h3>` + table([["Area", x => E(x.group)], ["Check", x => `<b>${E(x.check)}</b>`], ["Rule", x => E(x.rule)], ["Found", x => x.count ?? "—", "n"], ["Out of", x => E(x.out_of) + (x.note ? ` <span class="small mute">(${E(x.note)})</span>` : "")], ["Result", x => pill(x.result)],
     ["", x => x.count ? `<button type="button" class="lnk" data-det="${E(x.check)}">Show</button>` : ""]], C.rows) + `<div id="ckdet"></div>
   <h3>SOP / GU-484 milestones</h3><p class="small mute">Target = anchor milestone in this schedule ± the rule (change the days in Thresholds). Earlier than the target = green, same day = amber, later = red. If a milestone is matched to the wrong activity, pick the right one: it is saved for this project.</p>` +
@@ -2587,6 +2612,8 @@ async function schedCheck(box, rows) {
   <h3>Report</h3><div class="row"><button class="pri" type="button" id="ckxls">Download Excel</button><button type="button" id="ckcopy">Copy comments for the contractor</button></div><p id="exmsg" class="small mute"></p>`;
   const again = () => schedCheck(box, rows);
   $("#ckpick").onchange = e => { chkPick = e.target.value; chkDet = ""; again(); };
+  if ($("#rvcopy")) { $("#rvcopy").onclick = async () => { try { await navigator.clipboard.writeText($("#rvreply").value); $("#rvmsg").textContent = "Copied."; } catch (e) { $("#rvreply").select(); $("#rvmsg").textContent = "Select all and copy."; } };
+    $("#rvmail").onclick = () => { const t = $("#rvreply").value; const m = t.match(/^Subject: (.*)\n\n/); location.href = "mailto:?subject=" + encodeURIComponent(m ? m[1] : "Schedule review") + "&body=" + encodeURIComponent(m ? t.slice(m[0].length) : t); }; }
   const showDet = () => { const d = C.detail[chkDet] || []; if (!d.length) { $("#ckdet").innerHTML = ""; return; } const cols = Object.keys(d[0]);
     $("#ckdet").innerHTML = `<h3>${E(chkDet)} (${d.length})</h3>` + table(cols.map(c => [c.replace(/_/g, " "), x => { const v = x[c]; return /^(start|finish)$/.test(c) && typeof v === "number" ? ft(v) : /^(date|target)$/.test(c) ? fdy(v) : E(v ?? ""); }]), d.slice(0, 300)) + (d.length > 300 ? `<p class="small mute">First 300; all are in the Excel file.</p>` : ""); };
   box.querySelectorAll("[data-det]").forEach(b => b.onclick = () => { chkDet = b.dataset.det; showDet(); $("#ckdet").scrollIntoView({ behavior: "smooth" }); }); showDet();
@@ -2596,14 +2623,7 @@ async function schedCheck(box, rows) {
     $("#scres").innerHTML = `<p><b>${res.filter(x => x.result === "Covered").length}</b> covered · <b>${res.filter(x => x.result === "Partly").length}</b> partly · <b class="${res.some(x => x.result === "Missing") ? "late" : ""}">${res.filter(x => x.result === "Missing").length}</b> missing</p>` +
       table([["Scope item", x => E(x.item)], ["Result", x => pill(x.result)], ["Best matches in the schedule", x => x.matches.map(E).join("<br>") || "—"]], res); return res; };
   $("#scgo").onclick = async () => { await saveProj({ scope_text: $("#scope").value }); runScope(); }; if (scope.trim()) runScope();
-  const comments = () => { const out = []; const det = C.detail;
-    C.rows.filter(x => x.result === "Fail" || x.result === "Warning").forEach(x => { const d = det[x.check] || []; const ex = d.slice(0, 5).map(y => y.code || (y.pred ? y.pred + "→" + y.succ : y.calendar || y.package || y.name)).filter(Boolean);
-      out.push(`${x.check}: ${x.count} found (rule: ${x.rule})${ex.length ? ", e.g. " + ex.join(", ") : ""}. Correct or justify.`); });
-    C.sop.filter(x => x.result === "Red").forEach(x => out.push(`${x.label} (${x.code}) is planned on ${fdy(x.date)}, ${x.diff} days after the target ${fdy(x.target)} (${x.rule}). Bring it forward.`));
-    C.sop.filter(x => x.result === "Missing").forEach(x => out.push(`${x.label} is not in the schedule. Add it (${x.rule || "key milestone"}).`));
-    C.lead.filter(x => x.result === "Red").forEach(x => out.push(`Reduce the delivery of ${x.package} to ${x.bench_weeks} weeks from PO (now ${x.weeks} weeks, benchmark: ${x.bench}).`));
-    const sc = $("#scope").value.trim() ? X.scopeMatch(sch, $("#scope").value.split(/\n/)).filter(x => x.result === "Missing") : []; sc.forEach(x => out.push(`The schedule does not show the scope item "${x.item}". Add the activities.`));
-    return out; };
+  const comments = () => keyedComments(C, sch, $("#scope").value).map(c => c.text);
   $("#ckcopy").onclick = async () => { const t = `Comments on the schedule ${r.file_name} (data date ${M.fmtY(r.data_date)}) – ${pr.name}\n\n` + comments().map((c, j) => (j + 1) + ". " + c).join("\n");
     try { await navigator.clipboard.writeText(t); $("#exmsg").textContent = "Copied " + comments().length + " comments."; } catch (e) { $("#exmsg").innerHTML = `<textarea rows="8" style="width:100%">${E(t)}</textarea>`; } };
   $("#ckxls").onclick = () => saveOut(`Schedule check ${pr.name} ${M.iso(r.data_date)}.xlsx`, () => { const wb = XLSX.utils.book_new(); const add = (rs, n) => XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rs.length ? rs : [{ "": "none" }]), n);
@@ -2612,6 +2632,7 @@ async function schedCheck(box, rows) {
     add(C.lead.map(x => ({ Package: x.package, "PO activity": x.po_code, PO: fdy(x.po), "Delivery activity": x.site_code, "On site": fdy(x.delivery), Weeks: x.weeks, Benchmark: x.bench, "Benchmark weeks": x.bench_weeks, "Diff (w)": x.diff, Result: x.result })), "Long-lead");
     if ($("#scope").value.trim()) add(X.scopeMatch(sch, $("#scope").value.split(/\n/)).map(x => ({ "Scope item": x.item, Result: x.result, "Best matches": x.matches.join(" | ") })), "Scope");
     add(comments().map((c, j) => ({ No: j + 1, Comment: c, "Contractor response": "", Status: "Open" })), "Comments");
+    if (rev) add(rev.map(x => ({ Status: x.status, Area: x.area, "Comment now": x.text, ["On " + revName(prev)]: x.status === "New" ? "" : x.before })), "Revision check");
     for (const [k, d] of Object.entries(C.detail)) if (d.length) add(d.map(y => { const o = {}; for (const c in y) o[c] = /^(start|finish)$/.test(c) && typeof y[c] === "number" ? ft(y[c]) : /^(date|target)$/.test(c) ? fdy(y[c]) : y[c]; return o; }), k.replace(/[\\\/?*\[\]:]/g, " ").slice(0, 31));
     return new Uint8Array(XLSX.write(wb, { type: "array", bookType: "xlsx" })); });
 }
