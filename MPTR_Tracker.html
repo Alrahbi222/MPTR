@@ -45,7 +45,7 @@ nav a[aria-current=page]{color:var(--ink);border-color:var(--blue)}
 <label class="small">Project <select id="proj" aria-label="Project"></select></label></div></header>
 <div class="line" aria-hidden="true"></div>
 <nav><div class="wrap">
-<a href="#dashboard">Portfolio</a><a href="#upload">Projects &amp; upload</a><a href="#analysis">MPTR analysis</a><a href="#history">History</a><a href="#schedule">P6 schedule</a><a href="#rules">Thresholds</a>
+<a href="#dashboard">Portfolio</a><a href="#upload">Projects &amp; upload</a><a href="#analysis">MPTR analysis</a><a href="#history">History</a><a href="#schedule">P6 schedule</a><a href="#check">Schedule check</a><a href="#rules">Thresholds</a>
 </div></nav>
 <div id="status" class="band" style="padding-block:0"><div class="wrap"><p class="note small" id="statusmsg">Loading…</p></div></div>
 
@@ -86,6 +86,7 @@ dialog{border:0;border-radius:16px;padding:20px;max-width:560px;background:var(-
 <section id="v-analysis" class="band" hidden><div class="wrap" id="ana"></div></section>
 <section id="v-history" class="band" hidden><div class="wrap" id="hist"></div></section>
 <section id="v-schedule" class="band" hidden><div class="wrap" id="sch"></div></section>
+<section id="v-check" class="band" hidden><div class="wrap" id="chk"></div></section>
 <section id="v-rules" class="band" hidden><div class="wrap">
 <h2>Rating thresholds</h2><p class="mute">Changes apply to every project and every stored report at once.</p>
 <form id="setform"></form>
@@ -1941,7 +1942,7 @@ async function history(pid) {
 }
 
 // ---------------------------------------------------------------- routing
-const VIEWS = ["dashboard", "upload", "analysis", "history", "schedule", "rules"];
+const VIEWS = ["dashboard", "upload", "analysis", "history", "schedule", "check", "rules"];
 function route() { const v = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "analysis"; VIEWS.forEach(x => $("#v-" + x).hidden = x !== v);
   document.querySelectorAll("nav a").forEach(a => a.setAttribute("aria-current", a.getAttribute("href") === "#" + v ? "page" : "false")); render(v); }
 window.addEventListener("hashchange", route);
@@ -1957,7 +1958,7 @@ $("#proj").addEventListener("change", e => { S.pid = e.target.value; S.mat = 0; 
 
 async function render(v) {
   try {
-    if (v === "dashboard") await renderDash(); else if (v === "upload") renderUpload(); else if (v === "analysis") await renderAnalysis(); else if (v === "history") await renderHistory(); else if (v === "schedule") await renderSchedule(); else renderSettings();
+    if (v === "dashboard") await renderDash(); else if (v === "upload") renderUpload(); else if (v === "analysis") await renderAnalysis(); else if (v === "history") await renderHistory(); else if (v === "schedule") await renderSchedule(); else if (v === "check") await renderCheck(); else renderSettings();
   } catch (e) { console.error(e); status("Something went wrong while showing this page: " + e.message, "err"); }
 }
 const proj = () => S.projects.find(p => p.id === S.pid);
@@ -2337,7 +2338,7 @@ async function loadSched(r) {
   let txt = ""; for (let i = 0; i < (r.chunks || 1); i++) { const d = await store.get("scheddata/" + r.id + "-" + i); if (!d) throw new Error("missing stored data for " + r.file_name); txt += d.s; }
   return (S.sparts[r.id] = X.unpack(JSON.parse(txt)));
 }
-const schedRows = pid => S.schedules.filter(r => r.pid === pid).map(r => ({ ...r, approval_date_day: M.fromIso(r.approval_date) }));
+const schedRows = pid => S.schedules.filter(r => r.pid === pid && r.kind !== "review").map(r => ({ ...r, approval_date_day: M.fromIso(r.approval_date) }));
 async function xhistory(pid) {
   const rows = schedRows(pid); const key = pid + "|" + rows.map(r => r.id + r.kind + (r.approval_date || "")).sort().join(",") + "|" + JSON.stringify(S.settings);
   if (S.xKey === key) return S.xHist;
@@ -2355,7 +2356,7 @@ async function scheduleRows() {
     ["Forecast", r => ft(r.x.completion.forecast)], ["vs active baseline (d)", r => late(r.x.completion.var_bl), "n"], ["vs last month (d)", r => late(r.x.completion.var_prev), "n"],
     ["Critical", r => r.x.kpis.critical, "n"], ["Quality fails", r => r.x.kpis.quality_fail, "n"], ["Rating", r => rag(r.x.kpis.overall)]], rows);
 }
-const SSUBS = [["monthly", "Monthly analysis"], ["mhist", "Milestone history & trend"], ["check", "Schedule check"], ["link", "MPTR ↔ P6"], ["supload", "Upload schedule"], ["stored", "Stored schedules"]];
+const SSUBS = [["monthly", "Monthly analysis"], ["mhist", "Milestone history & trend"], ["link", "MPTR ↔ P6"], ["supload", "Upload schedule"], ["stored", "Stored schedules"]];
 async function renderSchedule() {
   const el = $("#sch");
   if (!S.loaded.p) { el.innerHTML = `<p class="mute">Loading…</p>`; return; }
@@ -2366,7 +2367,6 @@ async function renderSchedule() {
   const box = $("#ssub"); const rows = schedRows(S.pid);
   if (S.ssub === "supload") return schedUpload(box);
   if (S.ssub === "stored") return schedStored(box, rows);
-  if (S.ssub === "check") return schedCheck(box, rows);
   if (S.ssub === "link") return schedLink(box, rows);
   if (!rows.some(r => r.kind === "baseline")) { box.innerHTML = `<p class="note">Upload the project's approved baseline first (<b>Upload schedule</b>), then each monthly update.</p>`; return; }
   box.innerHTML = `<p class="mute">Analysing the schedules…</p>`;
@@ -2566,12 +2566,12 @@ const fdy = d => nn(d) ? M.fmt(d) : "—";
 let chkPick = "", chkDet = "";
 async function schedCheck(box, rows) {
   if (!rows.length) { box.innerHTML = `<p class="note">Upload the baseline first (Upload schedule).</p>`; return; }
-  const list = M.sortBy(rows, (a, b) => a.data_date - b.data_date); let r = list.find(x => x.id === chkPick) || list.find(x => x.kind === "baseline") || list[0]; chkPick = r.id;
+  const list = M.sortBy(rows, (a, b) => a.data_date - b.data_date); let r = list.find(x => x.id === chkPick) || list[list.length - 1]; chkPick = r.id;
   box.innerHTML = `<p class="mute">Checking…</p>`; const sch = await loadSched(r); const pr = proj(); const ov = { ...(pr.ms_map || {}), __lead: pr.lead_map || {} };
   const C = X.scheduleCheck(sch, S.settings, ov); const cnt = k => C.rows.filter(x => x.result === k).length;
   const ms = sch.activities.filter(a => a.milestone); const scope = pr.scope_text || "";
-  box.innerHTML = `<p class="row"><label>Schedule <select id="ckpick">${list.map(x => `<option value="${E(x.id)}"${x.id === r.id ? " selected" : ""}>${KINDS[x.kind]} – ${M.fmtY(x.data_date)} – ${E(x.file_name)}</option>`).join("")}</select></label></p>
-  <p class="small mute">The baseline review criteria, the SOP / GU-484 milestone rules, the long-lead delivery benchmarks and the scope of work. Works on any stored schedule; use it on a new baseline or re-baseline before approval.</p>
+  box.innerHTML = `<p class="row"><label>Schedule <select id="ckpick">${list.map(x => `<option value="${E(x.id)}"${x.id === r.id ? " selected" : ""}>${E(x.note ? x.note + " – " : "")}${M.fmtY(x.data_date)} – ${E(x.file_name)}</option>`).join("")}</select></label></p>
+
   <div class="kpis"><div><b class="${cnt("Fail") ? "late" : ""}">${cnt("Fail")}</b><span>Failed</span></div><div><b>${cnt("Warning")}</b><span>Warnings</span></div><div><b>${cnt("Pass")}</b><span>Passed</span></div><div><b>${C.sop.filter(x => x.result === "Red").length}</b><span>Milestones later than SOP</span></div></div>
   <h3>Criteria</h3>` + table([["Area", x => E(x.group)], ["Check", x => `<b>${E(x.check)}</b>`], ["Rule", x => E(x.rule)], ["Found", x => x.count ?? "—", "n"], ["Out of", x => E(x.out_of) + (x.note ? ` <span class="small mute">(${E(x.note)})</span>` : "")], ["Result", x => pill(x.result)],
     ["", x => x.count ? `<button type="button" class="lnk" data-det="${E(x.check)}">Show</button>` : ""]], C.rows) + `<div id="ckdet"></div>
@@ -2616,25 +2616,85 @@ async function schedCheck(box, rows) {
     return new Uint8Array(XLSX.write(wb, { type: "array", bookType: "xlsx" })); });
 }
 // MPTR ↔ P6: link each MPTR material to the schedule's delivery activity (saved by Activity ID)
+let lkUpd = "", lkRep = -1;
 async function schedLink(box, rows) {
-  const ups = M.sortBy(rows, (a, b) => a.data_date - b.data_date); const r = ups.filter(x => x.kind === "update").pop() || ups.pop();
-  if (!r) { box.innerHTML = `<p class="note">Upload a schedule first.</p>`; return; }
+  const ups = M.sortBy(rows, (a, b) => a.data_date - b.data_date); const cand = ups.filter(x => x.kind === "update").length ? ups.filter(x => x.kind === "update") : ups;
+  if (!cand.length) { box.innerHTML = `<p class="note">Upload a schedule first.</p>`; return; }
+  const r = cand.find(x => x.id === lkUpd) || cand[cand.length - 1];
   const h = S.reports.some(x => x.pid === S.pid) ? await history(S.pid) : []; if (!h.length) { box.innerHTML = `<p class="note">Upload an MPTR report for this project first (Projects & upload).</p>`; return; }
-  const a = h[h.length - 1].analysis; const sch = await loadSched(r); const pk = X.packages(sch); const pr = proj(); const link = pr.mptr_link || {};
+  let hi = lkRep >= 0 && lkRep < h.length ? lkRep : -1; if (hi < 0) { let best = 1e9; h.forEach((x, j) => { const d = Math.abs(x.analysis.kpis.data_date - r.data_date); if (d < best) { best = d; hi = j; } }); }
+  const a = h[hi].analysis; const sch = await loadSched(r); const pk = X.packages(sch); const pr = proj(); const link = pr.mptr_link || {};
   const A = X.byCode(sch); const tok = s => new Set(String(s || "").toLowerCase().replace(/bs&w/g, "bsnw").replace(/on\s*[\/-]\s*off/g, "onoff").replace(/[^a-z0-9]+/g, " ").split(" ").filter(w => w.length > 2 && !["mr", "lli", "for", "the", "and", "sow", "mto"].includes(w)).map(w => w.replace(/s$/, "")));
   const suggest = m => { const t = tok(m.description); let best = null; for (const p of pk) { const pt = tok(p.name); const hit = [...t].filter(w => pt.has(w)).length; const sc = hit / Math.max(1, Math.min(t.size, pt.size)), jac = hit / (t.size + pt.size - hit || 1); if (hit && sc >= 0.5 && (!best || jac > best.jac)) best = { p, jac }; } return best ? best.p.site.code : ""; };
   const rowsL = a.mats.map(m => { const saved = link[m.material_key]; const code = saved !== undefined ? saved : suggest(m); const act = code ? A.get(code) : null; const sd = act ? (nn(act.finish) ? Math.floor(act.finish / 1440) : null) : null;
     const diff = nn(sd) && nn(m.delivery_forecast) ? m.delivery_forecast - sd : null; const ros = nn(sd) && nn(m.required_on_site) ? sd - m.required_on_site : null;
     return { m, code, saved: saved !== undefined, sd, diff, ros, res: !act ? "Not linked" : (diff > 7 || ros > 0) ? "Red" : diff < -7 ? "Amber" : "Green" }; });
   const sites = pk.map(p => p.site);
-  box.innerHTML = `<p class="small mute">MPTR report ${M.fmtY(a.kpis.data_date)} against schedule ${E(r.file_name)} (data date ${M.fmtY(r.data_date)}). Each material is linked to its delivery-to-site activity. The links proposed from the names are marked "suggested": check them and press <b>Confirm links</b> once; they are then kept by Activity ID, even if the contractor renames the activity.</p>
+  const linked = rowsL.filter(x => x.code), ok = linked.filter(x => nn(x.diff) && Math.abs(x.diff) <= 7), later = linked.filter(x => x.diff > 7), earlier = linked.filter(x => x.diff < -7), afterRos = linked.filter(x => x.ros > 0);
+  const aligned = linked.length && ok.length === linked.length; const nw = nameWarning(sch.meta);
+  const verdict = !linked.length ? "No material is linked yet." : aligned ? `The monthly schedule is updated in line with the MPTR: all ${linked.length} linked materials deliver within 7 days of the MPTR forecast.` :
+    `The monthly schedule is not fully updated with the MPTR: ${ok.length} of ${linked.length} linked materials agree within 7 days; ${later.length} are later in the MPTR than in the schedule${earlier.length ? ", " + earlier.length + " earlier" : ""}.`;
+  const reply = `Subject: ${pr.name} – schedule update ${M.fmtY(r.data_date)} vs MPTR ${M.fmtY(a.kpis.data_date)}\n\nDear Sir,\n\nWe have compared the monthly schedule update (data date ${M.fmtY(r.data_date)}) with the MPTR dated ${M.fmtY(a.kpis.data_date)}. ${verdict}` +
+    (later.length ? `\n\nThe MPTR forecasts these deliveries later than the schedule. Update the schedule to the MPTR dates (or correct the MPTR) and show the impact on the critical path:\n` + later.map(x => `- ${x.m.sl_no} ${x.m.description}: schedule ${fdy(x.sd)}, MPTR ${fdy(x.m.delivery_forecast)} (+${x.diff} d)`).join("\n") : "") +
+    (earlier.length ? `\n\nThe MPTR forecasts these deliveries earlier than the schedule. Confirm which date is correct:\n` + earlier.map(x => `- ${x.m.sl_no} ${x.m.description}: schedule ${fdy(x.sd)}, MPTR ${fdy(x.m.delivery_forecast)} (${x.diff} d)`).join("\n") : "") +
+    (afterRos.length ? `\n\nIn the schedule these materials arrive after the Required On Site date. Provide recovery actions:\n` + afterRos.map(x => `- ${x.m.sl_no} ${x.m.description}: on site ${fdy(x.sd)}, required ${fdy(x.m.required_on_site)} (+${x.ros} d)`).join("\n") : "") +
+    `\n\nRegards,`;
+  box.innerHTML = `<p class="row"><label>Schedule update <select id="lkupd">${cand.map(x => `<option value="${E(x.id)}"${x.id === r.id ? " selected" : ""}>${M.fmtY(x.data_date)} – ${E(x.file_name)}</option>`).join("")}</select></label>
+  <label>MPTR report <select id="lkrep">${h.map((x, j) => `<option value="${j}"${j === hi ? " selected" : ""}>${M.fmtY(x.analysis.kpis.data_date)}</option>`).join("")}</select></label></p>
+  ${nw ? `<p class="note err">${E(nw)} The comparison below is not meaningful until the right schedule is stored for this project.</p>` : ""}
+  <p class="note ${!linked.length ? "" : aligned ? "good" : "warn"}"><b>${E(verdict)}</b></p>
+  <p class="small mute">MPTR report ${M.fmtY(a.kpis.data_date)} against schedule ${E(r.file_name)} (data date ${M.fmtY(r.data_date)}). Each material is linked to its delivery-to-site activity. The links proposed from the names are marked "suggested": check them and press <b>Confirm links</b> once; they are then kept by Activity ID, even if the contractor renames the activity.</p>
   <div class="kpis"><div><b>${rowsL.filter(x => x.code).length} / ${rowsL.length}</b><span>Materials linked</span></div><div><b class="${rowsL.some(x => x.res === "Red") ? "late" : ""}">${rowsL.filter(x => x.res === "Red").length}</b><span>MPTR later than the schedule, or schedule after ROS</span></div><div><b>${rowsL.filter(x => !x.saved && x.code).length}</b><span>Suggested, not yet confirmed</span></div></div>
   <div class="row"><button class="pri" type="button" id="lkok">Confirm links</button></div>` +
   table([["Material", x => `<b>${E(x.m.sl_no)}</b> ${E(x.m.description)}`], ["Delivery activity in P6", x => `<select data-lk="${E(x.m.material_key)}"><option value="">— not linked —</option>${sites.map(s => `<option value="${E(s.code)}"${s.code === x.code ? " selected" : ""}>${E(s.code)} ${E(s.name.slice(0, 55))}</option>`).join("")}</select>${x.code && !x.saved ? ` <span class="small mute">suggested</span>` : ""}`],
     ["P6 on site", x => fdy(x.sd)], ["MPTR contractor ROS", x => fdy(x.m.delivery_forecast)], ["MPTR vs P6 (d)", x => late(x.diff), "n"], ["Required on site", x => fdy(x.m.required_on_site)], ["P6 vs required (d)", x => late(x.ros), "n"], ["", x => pill(x.res === "Not linked" ? "Not checked" : x.res).replace("Not checked", "Not linked")]], rowsL) +
-  `<p class="small mute">Red: the MPTR forecast is more than 7 days later than the schedule (the schedule is optimistic), or the schedule delivers after the Required On Site date. Amber: the MPTR is more than 7 days earlier than the schedule.</p>`;
+  `<p class="small mute">Red: the MPTR forecast is more than 7 days later than the schedule (the schedule is optimistic), or the schedule delivers after the Required On Site date. Amber: the MPTR is more than 7 days earlier than the schedule.</p>
+  <h3>Reply to the contractor</h3><p class="small mute">Only the materials where the schedule and the MPTR disagree. Edit it if needed.</p>
+  <textarea id="lkreply" rows="12" style="width:100%;box-sizing:border-box;font:inherit;font-size:15px;padding:10px;border:1px solid var(--line);border-radius:10px">${E(reply)}</textarea>
+  <div class="row"><button class="pri" type="button" id="lkcopy">Copy</button><button type="button" id="lkmail">Open in email</button></div><p id="lkmsg" class="small mute"></p>`;
+  $("#lkupd").onchange = e => { lkUpd = e.target.value; lkRep = -1; schedLink(box, rows); }; $("#lkrep").onchange = e => { lkRep = +e.target.value; schedLink(box, rows); };
+  $("#lkcopy").onclick = async () => { try { await navigator.clipboard.writeText($("#lkreply").value); $("#lkmsg").textContent = "Copied."; } catch (e) { $("#lkreply").select(); $("#lkmsg").textContent = "Select all and copy."; } };
+  $("#lkmail").onclick = () => { const t = $("#lkreply").value; const m = t.match(/^Subject: (.*)\n\n/); location.href = "mailto:?subject=" + encodeURIComponent(m ? m[1] : "Schedule vs MPTR") + "&body=" + encodeURIComponent(m ? t.slice(m[0].length) : t); };
   box.querySelectorAll("[data-lk]").forEach(s => s.onchange = async () => { if (await saveProj({ mptr_link: { ...(pr.mptr_link || {}), [s.dataset.lk]: s.value } })) schedLink(box, rows); });
   $("#lkok").onclick = async () => { const m = { ...(pr.mptr_link || {}) }; rowsL.forEach(x => { if (m[x.m.material_key] === undefined) m[x.m.material_key] = x.code; }); if (await saveProj({ mptr_link: m })) schedLink(box, rows); };
+}
+// ---------------------------------------------------------------- Schedule check page (new / submitted schedules, before approval)
+const GENERIC = new Set("rms extension project projects phase ph development schedule baseline update updates level revision rev the and for of epc pdo l3 l4 new".split(" "));
+function nameWarning(meta) {   // does the file belong to the selected project?
+  const pr = proj(); const tk = s => String(s || "").toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 3 && !GENERIC.has(w) && !/^\d+$/.test(w));
+  const mine = new Set(tk(pr.name + " " + (pr.code || ""))); const file = new Set(tk((meta.project_title || "") + " " + (meta.project_id_text || "")));
+  if (!mine.size || !file.size) return ""; for (const w of mine) if (file.has(w)) return "";
+  return `The file is for "${meta.project_title || meta.project_id_text}", which does not look like the selected project "${pr.name}". Check that the right project is selected before saving.`;
+}
+let revPend = null;
+async function renderCheck() {
+  const el = $("#chk");
+  if (!S.loaded.p) { el.innerHTML = `<p class="mute">Loading…</p>`; return; }
+  if (!proj()) { el.innerHTML = noProj(); return; }
+  const revs = S.schedules.filter(r => r.pid === S.pid && r.kind === "review");
+  el.innerHTML = `<h2>${E(proj().name)}: schedule check</h2>
+  <p class="mute">For a new schedule submitted by the contractor (baseline or re-baseline) <b>before approval</b>. It is checked against the review criteria, the SOP / GU-484 milestone rules, the long-lead delivery benchmarks and the scope. Schedules checked here are kept apart: they do not enter the P6 analysis until you upload the approved one in <b>P6 schedule</b>.</p>
+  <h3>Upload a submitted schedule</h3><p class="row"><label>Revision <input type="text" id="revlab" placeholder="e.g. Rev 0" style="width:120px"></label><input type="file" id="revfile" accept=".xer" aria-label="Submitted XER file"></p><div id="revres"></div>
+  <div id="revlist"></div><div id="revbody"></div>`;
+  $("#revfile").onchange = async e => { const f = e.target.files[0]; if (!f) return; $("#revres").innerHTML = `<p class="note">Reading ${E(f.name)}…</p>`;
+    try { revPend = await X.parseXER(new Uint8Array(await f.arrayBuffer()), f.name); } catch (er) { revPend = null; $("#revres").innerHTML = `<p class="note err">${E(er.message)}</p>`; return; }
+    const dup = revs.find(r => r.file_hash === revPend.file_hash); const w = nameWarning(revPend.meta); const m = revPend.meta;
+    $("#revres").innerHTML = `<p class="small"><b>${E(m.project_id_text || "")}</b> – ${E(m.project_title || "")} · data date ${nn(revPend.data_date) ? M.fmtY(revPend.data_date) : "—"} · ${m.activities} activities</p>` +
+      (dup ? `<p class="note err">This file is already checked here (${E(dup.file_name)}).</p>` : "") + (w ? `<p class="note warn">${E(w)}</p>` : "") +
+      `<div class="row"><button class="pri" type="button" id="revsave"${dup ? " disabled" : ""}>Check and keep this schedule</button></div>`;
+    $("#revsave").onclick = async () => { $("#revsave").disabled = true;
+      try { const id = uid(); const txt = JSON.stringify(X.pack(revPend)); const N = 200000; const n = Math.max(1, Math.ceil(txt.length / N));
+        for (let j = 0; j < n; j++) await store.set("scheddata/" + id + "-" + j, { s: txt.slice(j * N, (j + 1) * N) });
+        S.sparts[id] = X.unpack(JSON.parse(txt)); chkPick = id;
+        await store.set("schedules/" + id, { pid: S.pid, kind: "review", file_name: revPend.file_name, file_hash: revPend.file_hash, data_date: revPend.data_date, note: $("#revlab").value.trim(), chunks: n, uploaded_at: new Date().toISOString() });
+        revPend = null; renderCheck(); } catch (er) { $("#revsave").disabled = false; status("Saving failed (" + (er.code || er.message) + ").", "err"); } }; };
+  if (!revs.length) { $("#revbody").innerHTML = `<p class="note">No submitted schedule checked yet. Upload the contractor's XER above.</p>`; return; }
+  const list = M.sortBy(revs, (a, b) => (a.uploaded_at || "").localeCompare(b.uploaded_at || ""));
+  $("#revlist").innerHTML = `<h3>Checked schedules</h3>` + table([["Revision", r => E(r.note || "—")], ["File", r => E(r.file_name)], ["Data date", r => M.fmtY(r.data_date)], ["Checked on", r => E((r.uploaded_at || "").slice(0, 10))], ["", r => `<button type="button" class="lnk" data-rvo="${E(r.id)}">Open</button> <button type="button" class="lnk" data-rvd="${E(r.id)}">Remove</button>`]], list, "compact");
+  el.querySelectorAll("[data-rvo]").forEach(b => b.onclick = () => { chkPick = b.dataset.rvo; chkDet = ""; schedCheck($("#revbody"), list); $("#revbody").scrollIntoView({ behavior: "smooth" }); });
+  el.querySelectorAll("[data-rvd]").forEach(b => b.onclick = async () => { const r = list.find(x => x.id === b.dataset.rvd); if (!(await confirmBox(`Remove the checked schedule ${r.file_name}?`))) return;
+    try { await store.del("schedules/" + r.id); for (let j = 0; j < (r.chunks || 1); j++) await store.del("scheddata/" + r.id + "-" + j); delete S.sparts[r.id]; } catch (e) { status("Could not remove it (" + (e.code || e.message) + ").", "err"); } });
+  await schedCheck($("#revbody"), list);
 }
 const DEF_TXT = x => [["RAG (milestones and completion)", `Green = on or before the active baseline; Amber = ${x.settings.xer_amber_days}–${x.settings.xer_red_days} d later; Red = more than ${x.settings.xer_red_days} d later. Overall = rating of the completion milestone.`],
   ["Active baseline", "The latest approved re-baseline in force on the update's data date (else the original baseline)."], ["Days", "Date differences are calendar days (positive = later). Float and durations are working days of each activity's calendar."],
@@ -2753,7 +2813,7 @@ async function xCheckShow() {
   const c = xChecks(spend, kind); const m = spend.meta; const comp = X.findCompletion(spend.activities); const cf = comp ? X.byCode(spend).get(comp).finish : null;
   $("#xres").innerHTML = `<div class="kpis"><div><b>${nn(spend.data_date) ? M.fmtY(spend.data_date) : "—"}</b><span>Data date</span></div><div><b>${m.activities} / ${m.relationships}</b><span>Activities / relationships</span></div><div><b>${ft(cf)}</b><span>${E(comp || "Completion")} forecast</span></div><div><b>${spend.issues.length}</b><span>Data-quality notes</span></div></div>
   <p class="small"><b>Project in file:</b> ${E(m.project_id_text || "—")} – ${E(m.project_title || "—")} · exported ${E(m.exported_on)} by ${E(m.exported_by || "—")}</p>
-  ${c.errors.map(x => `<p class="note err">${E(x)}</p>`).join("")}${c.warnings.map(x => `<p class="note warn">${E(x)}</p>`).join("")}
+  ${c.errors.map(x => `<p class="note err">${E(x)}</p>`).join("")}${c.warnings.concat(nameWarning(spend.meta) || []).map(x => `<p class="note warn">${E(x)}</p>`).join("")}
   <div class="row"><button class="pri" id="xsave" type="button"${c.errors.length ? " disabled" : ""}>Save as ${KINDS[kind]}</button></div>`;
   $("#xsave").onclick = async () => {
     const cc = xChecks(spend, kind); if (cc.errors.length) return; $("#xsave").disabled = true;
