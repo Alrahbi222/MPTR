@@ -58,6 +58,7 @@ button.lnk{min-height:32px;padding:0 10px;border:1.5px solid var(--line);border-
 .compact td,.compact th{white-space:nowrap}.compact td:first-child{white-space:normal;min-width:180px}
 .cm{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:10px 0}.cm.off{opacity:.55}.cmh{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px}.cmh select{min-height:34px}
 .cm textarea{width:100%;box-sizing:border-box;font:inherit;font-size:15px;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);margin-top:4px}
+select[data-lead],select[data-msmap],select[data-lk]{max-width:230px;width:100%}
 .pline{margin:20px 0 6px;padding:12px 16px;background:var(--panel);border-radius:12px}
 .causes{margin:4px 0;padding-left:22px}.causes li{margin:6px 0}
 .alerts{list-style:none;margin:4px 0 8px;padding:0}.alerts li{padding:10px 0;border-bottom:1px solid var(--line)}.alerts .rag{margin-right:6px}.alerts .lnk{margin-left:6px}
@@ -869,7 +870,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     const p = proj[0], pid = p.proj_id;
     const dataDate = ts(p.last_recalc_date || "");
     if (!nn(dataDate)) issue("error", "Data date", "The schedule has no data date (last recalculation date).");
-    const cal = t.CALENDAR.rows.map(c => ({ id: c.clndr_id, name: c.clndr_name, hr: num(c.day_hr_cnt) || 8, years: holidayYears(c.clndr_data), wk: weekDays(c.clndr_data), sig: exceptSig(c.clndr_data) }));
+    const cal = t.CALENDAR.rows.map(c => ({ id: c.clndr_id, name: c.clndr_name, hr: num(c.day_hr_cnt) || 8, years: holidayYears(c.clndr_data), hol: holDays(c.clndr_data), wk: weekDays(c.clndr_data), sig: exceptSig(c.clndr_data) }));
     const calHr = {}, calName = {}; cal.forEach(c => { calHr[c.id] = c.hr; calName[c.id] = c.name; });
     const w = t.PROJWBS.rows.filter(r => !("proj_id" in r) || r.proj_id === pid);
     const parent = {}, name = {}; w.forEach(r => { parent[r.wbs_id] = r.parent_wbs_id; name[r.wbs_id] = r.wbs_name; });
@@ -881,6 +882,9 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       ch.reverse(); wbsPath[r.wbs_id] = ch.map(x => name[x]).join(" / "); wbsPhase[r.wbs_id] = ch.length ? nice(name[ch[0]]) : "Project"; }
     const tk = t.TASK.rows.filter(r => !("proj_id" in r) || r.proj_id === pid);
     const critType = p.critical_path_type || "CT_TotFloat"; let thr = num(p.critical_drtn_hr_cnt || "0"); thr = nn(thr) ? thr : 0;
+    const codeType = {}; (t.ACTVTYPE ? t.ACTVTYPE.rows : []).forEach(x => { if (/phase|area/i.test(x.actv_code_type || "")) codeType[x.actv_code_type_id] = x.actv_code_type.trim(); });
+    const codeVal = {}; (t.ACTVCODE ? t.ACTVCODE.rows : []).forEach(x => { if (codeType[x.actv_code_type_id]) codeVal[x.actv_code_id] = x.short_name; });
+    const tcodes = {}; (t.TASKACTV ? t.TASKACTV.rows : []).forEach(x => { const ty = codeType[x.actv_code_type_id]; if (!ty || !codeVal[x.actv_code_id]) return; (tcodes[x.task_id] = tcodes[x.task_id] || {})[ty] = codeVal[x.actv_code_id]; });
     let acts = tk.map(r => {
       const hr = calHr[r.clndr_id] ?? 8; const tfh = num(r.total_float_hr_cnt);
       const a = { task_id: r.task_id, code: r.task_code.trim(), name: r.task_name.trim(), milestone: MILESTONE_TYPES.has(r.task_type), status: STATUS[r.status_code] || r.status_code,
@@ -889,6 +893,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
         act_start: ts(r.act_start_date), act_finish: ts(r.act_end_date), early_start: ts(r.early_start_date), early_finish: ts(r.early_end_date),
         total_float: nn(tfh) ? rnd1(tfh / hr) : null, pct: num(r.phys_complete_pct) ?? 0,
         cstr_type: r.cstr_type || "", cstr_date: ts(r.cstr_date), cstr_type2: r.cstr_type2 || "", cstr_date2: ts(r.cstr_date2) };
+      a.task_type = r.task_type; a.codes = tcodes[r.task_id] || {};
       a.complete = a.status === "Complete"; a.started = a.status === "In progress" || a.complete;
       a.start = nn(a.act_start) ? a.act_start : a.early_start; a.finish = nn(a.act_finish) ? a.act_finish : a.early_finish;
       a.constraint = CONSTRAINTS[a.cstr_type] ?? a.cstr_type;
@@ -910,12 +915,12 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     const startY = nn(dataDate) ? new Date(dataDate * 60000).getUTCFullYear() : null;
     const calendars = stable(cal.map(c => { const miss = []; if (startY && endY) for (let y = startY; y <= endY; y++) if (!c.years.includes(y)) miss.push(y);
       return { calendar: c.name, hours_per_day: c.hr, activities: used[c.name] || 0, holidays_defined_up_to: c.years.length ? Math.max(...c.years) : null, years_without_holidays: miss.join(", "),
-        work_days: c.wk ? c.wk.reduce((t, v) => t + v, 0) : null, working_week: c.wk ? WD.filter((d, k) => c.wk[k]).join(" ") : "", holiday_years: c.years.join(","), sig: c.sig }; }),
+        hol: c.hol, wk: c.wk, work_days: c.wk ? c.wk.reduce((t, v) => t + v, 0) : null, working_week: c.wk ? WD.filter((d, k) => c.wk[k]).join(" ") : "", holiday_years: c.years.join(","), sig: c.sig }; }),
       (a, b) => b.activities - a.activities);
     const so = t.SCHEDOPTIONS && t.SCHEDOPTIONS.rows[0];
     const meta = { project_id_text: p.proj_short_name || "", project_title: projectTitle, planned_start: day(ts(p.plan_start_date)), scheduled_finish: day(ts(p.scd_end_date)),
       exported_on: hdr[2] || "", exported_by: hdr[5] || "", p6_version: hdr[1] || "", critical_rule: critRule, activities: acts.length, relationships: rels.length,
-      milestones: acts.filter(a => a.milestone).length, retained_logic: so ? (so.sched_retained_logic || "") : "" };
+      milestones: acts.filter(a => a.milestone).length, retained_logic: so ? (so.sched_retained_logic || "") : "", float_type: so ? (so.sched_float_type || "") : "" };
     return { file_name: fileName, file_hash: await sha256(u8), data_date: day(dataDate), meta, activities: acts.map(({ task_id, ...a }) => a), relations: rels, calendars, issues };
   }
 
@@ -1201,6 +1206,164 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     return [rows, detail];
   }
 
+
+  /* ---------------- schedule check (baseline review): SOP / GU-484 rules, holidays, lead times, scope ---------------- */
+  // Oman public holidays 2026-2028 (from the Schedule Check workbook; religious dates are estimated)
+  const OMAN_HOLIDAYS = [["2026-01-11","Accession Day"],["2026-01-18","Isra and Mi'raj"],["2026-03-19","Eid al-Fitr",5],["2026-05-27","Eid al-Adha",5],["2026-06-18","Islamic New Year"],["2026-08-27","Prophet's Birthday"],["2026-11-18","National Day",2],
+    ["2027-01-05","Isra and Mi'raj"],["2027-01-11","Accession Day"],["2027-03-08","Eid al-Fitr",4],["2027-05-15","Eid al-Adha",4],["2027-06-06","Islamic New Year"],["2027-08-14","Prophet's Birthday"],["2027-11-18","National Day",2],
+    ["2028-01-11","Accession Day"],["2028-02-27","Eid al-Fitr",4],["2028-05-05","Eid al-Adha",4],["2028-05-25","Islamic New Year"],["2028-08-03","Prophet's Birthday"],["2028-11-18","National Day"],["2028-12-14","Isra and Mi'raj"]]
+    .flatMap(([d, n, k = 1]) => { const d0 = Math.round(Date.parse(d + "T00:00:00Z") / 864e5); return Array.from({ length: k }, (_, i) => ({ day: d0 + i, name: n })); });
+  // key milestones with their SOP / GU-484 rules (days; negative = before the anchor)
+  const MS_TEMPLATE = [
+    { id: "kom", label: "Engineering KOM", codes: ["E010"], re: /\bKOM\b|kick.?off/i },
+    { id: "dr", label: "Design Review", codes: ["E040"], re: /design review/i, not: /model/i, anchor: "kom", days: 56, ref: "SOP-174: 8 weeks after KOM" },
+    { id: "hazop", label: "HAZOP", codes: ["E060"], re: /HAZOP/i, anchor: "kom", days: 112, ref: "SOP-174: 16 weeks after KOM" },
+    { id: "hfe", label: "HFE & VCA", codes: ["E100"], re: /HFE|VCA/i, anchor: "hazop", days: 30, ref: "TSE: 1 month after HAZOP" },
+    { id: "m080", label: "M080 Award all LL", codes: ["M080"], re: /award.*(\bLL\b|long lead)/i, std: 1, anchor: "kom", days: 130, ref: "SOP-3216: 130 days after KOM" },
+    { id: "m100", label: "M100 Start construction", codes: ["M100"], re: /start (of )?construction/i, std: 1, anchor: "kom", days: 196, ref: "GU-484: 7 months after KOM" },
+    { id: "m90", label: "90% Model Review", codes: ["E120"], re: /90 ?%|model review/i, anchor: "kom", days: 203, ref: "SOP-174: 29 weeks after KOM" },
+    { id: "cons", label: "Constructability Review", codes: ["E080"], re: /constructab/i, anchor: "kom", days: 210, ref: "SOP-174: 30 weeks after KOM" },
+    { id: "ipf", label: "IPF / SIF Review", codes: ["E110"], re: /\bIPF\b|\bSIF\b/i, anchor: "m90", days: -30, ref: "TSE: 30 days before the 90% model review" },
+    { id: "m075", label: "M075 AFC", codes: ["M075"], re: /\bAFC\b/i, std: 1, anchor: "kom", days: 336, ref: "GU-484: 12 months after KOM" },
+    { id: "simops", label: "SIMOPS Review", codes: ["E090"], re: /SIMOPS/i, anchor: "m075", days: 15, ref: "TSE: 2 weeks after AFC" },
+    { id: "sce", label: "Safety Critical Elements report", codes: ["E170", "E180"], re: /\bSCE\b|safety critical/i, anchor: "m110", days: -120, ref: "TSE: 120 days before M110" },
+    { id: "alarm", label: "Alarm Rationalization", codes: ["E140"], re: /alarm rational/i, anchor: "m110a", days: -60, ref: "TSE: 2 months before M110A" },
+    { id: "alarpw", label: "ALARP Review / workshop", codes: [], re: /ALARP (review|workshop)/i, anchor: "m110", days: -90, ref: "TSE / KPI: 3 months before PSUA (portfolio A)" },
+    { id: "dem", label: "DEM-1 / DEM-2 compliance report", codes: ["E050"], re: /\bDEM\b/i, anchor: "alarpw", alt: "alarpr", days: -15, ref: "TSE: 2 weeks before the ALARP workshop" },
+    { id: "hse", label: "HSE Actions & Concerns Register", codes: ["E150"], re: /HSE action|concerns register/i, anchor: "alarpr", days: -15, ref: "TSE: 2 weeks before the ALARP report" },
+    { id: "alarpr", label: "Design ALARP Demonstration report", codes: ["E130"], re: /ALARP demonstration/i, anchor: "m110", days: -30, ref: "TSE: 4 weeks before M110" },
+    { id: "m105", label: "M105 Facility shutdown", codes: ["M105"], re: /shut ?down/i, std: 1, ref: "Fixed date (BFD)" },
+    { id: "m110", label: "M110 Ready for PSUA", codes: ["M110"], re: /ready for PSUA|mechanical completion/i, std: 1, anchor: "m130", days: -90, ref: "GU-484: 90 days before on-stream" },
+    { id: "m110a", label: "M110A Start of PSUA", codes: ["M110A"], re: /start of PSUA/i, std: 1, anchor: "m130", days: -60, ref: "GU-484: 60 days before on-stream" },
+    { id: "m120", label: "M120 RFSU", codes: ["M120"], re: /RFSU|pre.?start.?up audit/i, std: 1, anchor: "m130", days: -30, ref: "GU-484: 30 days before on-stream" },
+    { id: "m125", label: "M125 Facility start-up", codes: ["M125"], re: /start.?up of|facility start.?up/i, std: 1, anchor: "m130", days: -5, ref: "5 to 15 days before M130" },
+    { id: "m130", label: "M130 PAC / on-stream", codes: ["M130"], re: /\bPAC\b|provisional acceptance|on.?stream/i, std: 1, ref: "Fixed date (BFD)" },
+    { id: "m135", label: "M135 FAC", codes: ["M135"], re: /\bFAC\b|final acceptance/i, std: 1, anchor: "m130", days: 180, ref: "6 months after M130" },
+    { id: "m150", label: "M150 Project close-out / FICO", codes: ["M150"], re: /close.?out|\bFICO\b|project finish/i, std: 1, anchor: "m130", days: 210, ref: "7 months after M130" }];
+  const SOP_DEFAULTS = {}, SOP_LABELS = {}; MS_TEMPLATE.filter(t => t.anchor).forEach(t => { SOP_DEFAULTS["sop_" + t.id] = t.days; SOP_LABELS["sop_" + t.id] = t.label + " – days from " + (t.anchor === "kom" ? "KOM" : MS_TEMPLATE.find(z => z.id === t.anchor).label.split(" ")[0]) + " (negative = before)"; });
+  SOP_DEFAULTS.sop_add_holidays = 1; SOP_LABELS.sop_add_holidays = "Add public holidays to targets counted from the KOM (1 = yes, 0 = no)";
+  const FRONT_IDS = ["kom", "dr", "hazop", "m080", "m100", "m075", "m105", "m110", "m120", "m130", "m150"];
+  function matchTemplate(sch, override) {   // template id -> activity code
+    const ms = sch.activities.filter(a => a.milestone); const byC = new Map(sch.activities.map(a => [a.code, a])); const used = new Set(); const out = {};
+    for (const t of MS_TEMPLATE) { const ov = override && override[t.id];
+      if (ov !== undefined) { if (ov && byC.has(ov)) { out[t.id] = ov; used.add(ov); } continue; }
+      const ok = a => t.re.test(a.name) && !(t.not && t.not.test(a.name));
+      let hit = t.codes.map(c => byC.get(c)).find(a => a && a.milestone && (ok(a) || t.std));
+      if (!hit) hit = ms.find(a => ok(a) && !used.has(a.code));
+      if (hit) { out[t.id] = hit.code; used.add(hit.code); } }
+    return out;
+  }
+  const dOf = a => a ? (nn(a.finish) ? day(a.finish) : nn(a.start) ? day(a.start) : null) : null;
+  function sopCheck(sch, s, override) {
+    const map = matchTemplate(sch, override); const A = byCode(sch); const hol = new Set(OMAN_HOLIDAYS.map(h => h.day));
+    const dt = {}; for (const t of MS_TEMPLATE) dt[t.id] = map[t.id] ? dOf(A.get(map[t.id])) : null;
+    return MS_TEMPLATE.map(t => { const a = map[t.id] ? A.get(map[t.id]) : null; const date = dt[t.id];
+      let anchor = t.anchor; if (anchor && !nn(dt[anchor]) && t.alt) anchor = t.alt;
+      const days = t.anchor ? (nn(s["sop_" + t.id]) ? +s["sop_" + t.id] : t.days) : null; let target = null, hd = 0;
+      if (anchor && nn(dt[anchor])) { target = dt[anchor] + days; if (anchor === "kom" && s.sop_add_holidays) { for (let d = dt[anchor] + 1; d <= target; d++) if (hol.has(d)) hd++; target += hd; } }
+      const diff = nn(target) && nn(date) ? date - target : null;
+      return { id: t.id, label: t.label, code: a ? a.code : "", name: a ? a.name : "", status: a ? a.status : "", date, target, holidays: hd, diff, anchor: anchor ? MS_TEMPLATE.find(z => z.id === anchor).label : "",
+        rule: t.ref || "", result: !a ? "Missing" : !nn(target) ? (t.anchor ? "No anchor" : "Fixed") : diff < 0 ? "Green" : diff === 0 ? "Amber" : "Red" }; });
+  }
+  function holDays(cd) { const out = []; const re = /\(d\|(\d{5})\)\s*\(([^()]*(?:\([^()]*\)[^()]*)*)\)/g; for (const m of (cd || "").matchAll(re)) { if (m[2].includes("s|")) continue; out.push(+m[1] - 25569); } return out; }
+  const BENCH = [["AC/DC Converter", 24], ["Antisurge Valves", 39], ["Auto Recloser", 24], ["Barred Tee DSS", 34], ["BSNW Analyser", 32], ["Bulk production Separator", 52], ["Capacitor Panel 33 KV", 36], ["CCTV System", 24], ["Centrifugal Pumps Packages ( SP-2340)", 56], ["CI Skid", 42], ["Compressor (Centrifugal)", 72], ["Compressor (Reciprocating)", 72], ["Control Valve", 42], ["Coriolis Flow Meter", 44], ["CP System", 32], ["DC UPS", 38], ["DCS Modification", 38], ["Differential Pressure Transmitter", 28], ["Distribution Boards", 28], ["Drain Vessel", 46], ["Dry Seal Gas Skid", 46], ["DSS flowlines 8 Inch", 44], ["Elaflex Couplings DSS", 25], ["Electrical-Mechanical Hookup Field Instruments", 30], ["EOT Crane 10 T", 48], ["ESD / PSD Valves", 48], ["EX Junction Box", 24], ["Feeder Pillar", 29], ["FGS", 32], ["Fire Alarm System", 33], ["Fire Hydrant Pump", 52], ["Fire Hydrants", 40], ["Fire Hydrants Valves", 42], ["Fire Monitor", 24], ["Fiscal Skid", 42], ["Flame Arrestor", 24], ["Flanges and Fittings", 35], ["Flanges - CS/LTCS/CRA/DSS/SDSS 1/2\"to 24\"", 36], ["Flanges - CS/LTCS/CRA/DSS/SDSS above 24\"", 35], ["Fuel Gas Bath Heater", 52], ["Fuel Gas Heater", 72], ["Fuel Gas treatment skid", 44], ["Gas Detectors", 24], ["GIS Panel", 42], ["GIS Switchgear 6.6 KV", 36], ["Grab Sampler", 38], ["GRE Pipes & Fittings", 31], ["Heat Detectors", 24], ["Heat Exchanger / Cooler Bundles", 52], ["Heat Shrink Sleaves", 24], ["Heat Tracing System", 37], ["High Pressure Pumps", 63], ["HP /AP/LP Flare", 50], ["Huggs [ including choke valves]", 41], ["HV Cables", 24], ["HVAC", 43], ["Hydro Cyclone", 72], ["IA Skid", 42], ["Ignition Panel", 32], ["Instrument Cables", 24], ["IPF Valves", 48], ["IPS", 38], ["Isolation Joints", 32], ["Jockey Pumps", 50], ["Level Transmitter", 32], ["Light Fittings", 24], ["Light Poles", 24], ["Low pressure CS+PE lined pipelines", 30], ["LV Switchboard", 32], ["LV Switchgear", 36], ["Main Instrument Vendor", 34], ["Metering Skids", 40], ["Modular Hook up skids", 44], ["Mono Flange Valve", 33], ["Motor", 44], ["MSV", 42], ["NER", 24], ["Oil Export Pumps", 52], ["Orifice Flanges - CS/DSS", 26], ["Orifice/RO Plate", 32], ["Pig Launcher/Receiver", 38], ["PIG Signaler", 38], ["Pipe - CS/LTCS/CRA/DSS/SDSS Size above 24\"", 42], ["Pipe Fittings CS/LTCS/CRA/DSS/SDSS Size 1/2\"to 24\"", 34], ["Pipe Fittings CS/LTCS/CRA/DSS/SDSS Size above 24\"", 36], ["Pipeline Valves above 24\"", 43], ["Pipeline Valves Below 24\"", 36], ["PLC (Off plot)", 38], ["Pole mounted dist. Transformer", 32], ["Pressure Guage", 26], ["Pressure Transmitter", 32], ["Procurement catalogues: Pressure, Temperature", 32], ["RCU", 36], ["Relief Valves", 39], ["RIO Panel", 32], ["RTU - Remote Terminal Units", 33], ["Rupture Disc", 33], ["Safety Shower & Eye Wash System", 26], ["Sample Bomb", 37], ["Separator - CS Glass Flakes lined", 52], ["Separator - SS /Inconel cladded", 52], ["Solenoid Valve", 33], ["Static Mixer", 48], ["Strainer CS", 32], ["Strainer DSS", 32], ["Switchboard and DB's", 32], ["Tank", 44], ["Telecom System", 41], ["Temperature Transmitter", 32], ["Test Separator", 47], ["Thyristor Panel", 36], ["Transformer - HV", 47], ["Transformer - LV", 32], ["Ultrasonic Flow Meter", 45], ["UPS (Uninterrupted power supply)", 38], ["UPS-110V AC", 38], ["UPS-415V AC", 38], ["Valves- Ball/Gate/Globe/Check 1/2\"to 24\"", 42], ["Valves- Ball/Gate/Globe/Check above 24\"", 39], ["Vent Stack", 37], ["Vessels - Cladded", 54], ["Vessles", 52], ["Well Head Hydraulic Control Panel", 44]];
+  const STOP = new Set("the and for of to a an in on with mr lli sow req requisition spec datasheet specification mto bulk new modification rms kgp final preliminary prelimenary intermediate first 1 2 3 system".split(" "));
+  const toks = s => (s || "").toLowerCase().replace(/bs&w|bs ?& ?w/g, "bsnw").replace(/on\s*[\/-]\s*off/g, "onoff").replace(/[^a-z0-9%]+/g, " ").split(" ").filter(w => w && !STOP.has(w)).map(w => w.replace(/(es|s)$/, "") || w);
+  function packages(sch) {   // procurement packages: "<package> : <step>"
+    const g = new Map();
+    for (const a of sch.activities) { if (!(famOf(a.phase) === "Procurement" || /^P\d/.test(a.code))) continue; const i = a.name.lastIndexOf(":"); if (i < 0) continue;
+      const pk = a.name.slice(0, i).replace(/\s*:\s*(AFT|ML)\s*$/i, "").replace(/\s+/g, " ").trim(); const key = pk.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+      if (!g.has(key)) g.set(key, { key, name: pk, acts: [] }); g.get(key).acts.push(a); }
+    return [...g.values()].map(p => { const f = re => p.acts.find(a => re.test(a.name.slice(a.name.lastIndexOf(":") + 1)));
+      const po = f(/\bPO\b|purchase order/i), site = f(/deliver.*site|site.*deliver/i), mfg = f(/manufactur/i), aft = f(/\bAFT\b/i) || p.acts.find(a => /\bAFT\b/.test(a.name));
+      return { ...p, po, site: site || mfg, mfg, aft }; }).filter(p => p.po && p.site);
+  }
+  function benchFor(name) { const t = new Set(toks(name)); let best = null;
+    for (const [n, w] of BENCH) { const bt = toks(n); if (!bt.length) continue; const hit = bt.filter(x => t.has(x)).length; const sc = hit / bt.length; if (hit && (!best || sc > best.sc || (sc === best.sc && hit > best.hit))) best = { name: n, weeks: w, sc, hit }; }
+    return best && (best.sc >= 0.67 || best.hit >= 2) ? best : null; }
+  function leadTimes(sch, override) {
+    return packages(sch).map(p => { const ov = override && override[p.key]; const b = ov === "-" ? null : ov ? (BENCH.find(x => x[0] === ov) ? { name: ov, weeks: BENCH.find(x => x[0] === ov)[1] } : null) : benchFor(p.name);
+      const po = dOf(p.po), del = dOf(p.site); const weeks = nn(po) && nn(del) ? Math.round((del - po) / 7 * 10) / 10 : null; const diff = b && nn(weeks) ? Math.round((weeks - b.weeks) * 10) / 10 : null;
+      return { key: p.key, package: p.name, po_code: p.po.code, po: po, site_code: p.site.code, delivery: del, weeks, bench: b ? b.name : "", bench_weeks: b ? b.weeks : null, auto: !ov, diff, lli: (b && b.weeks > 30) || (weeks > 30),
+        result: !b ? "No benchmark" : diff > 0 ? "Red" : diff < -4 ? "Amber" : "Green" }; });
+  }
+  function scopeMatch(sch, lines) {
+    const acts = sch.activities.map(a => ({ a, t: new Set(toks(a.name)) }));
+    return lines.map(l => l.trim()).filter(Boolean).map(line => { const t = [...new Set(toks(line))]; if (!t.length) return { item: line, result: "Missing", score: 0, matches: [] };
+      const sc = acts.map(x => ({ a: x.a, s: t.filter(w => x.t.has(w)).length / t.length })).filter(x => x.s >= 0.5); sc.sort((p, q) => q.s - p.s);
+      const best = sc.length ? sc[0].s : 0; return { item: line, score: Math.round(best * 100), result: best >= 0.75 ? "Covered" : best >= 0.5 ? "Partly" : "Missing", matches: sc.slice(0, 3).map(x => x.a.code + " " + x.a.name) }; });
+  }
+  function drivingPathOf(sch, compCode) {
+    const A = byCode(sch); const comp = A.get(compCode); if (!comp) return { path: [], end: "no completion milestone" };
+    const calWd = {}; sch.calendars.forEach(c => calWd[c.calendar] = c.work_days || 5); const preds = new Map(); sch.relations.forEach(r => { if (!preds.has(r.succ)) preds.set(r.succ, []); preds.get(r.succ).push(r); });
+    const path = []; let c = comp, end = ""; const seen = new Set();
+    while (c && !seen.has(c.code)) { seen.add(c.code); path.unshift(c); if (c.started) { end = "in progress"; break; } let best = null;
+      for (const r of preds.get(c.code) || []) { const p = A.get(r.pred); if (!p || p.complete) continue; const L = (r.lag || 0) * MIN_DAY * 7 / (calWd[p.calendar] || 5);
+        const imp = (r.type === "SS" || r.type === "SF" ? p.start : p.finish) + L, tg = r.type === "FF" || r.type === "SF" ? c.finish : c.start; if (!nn(imp) || !nn(tg)) continue; const gap = tg - imp; if (gap >= -MIN_DAY && (!best || gap < best.gap)) best = { p, gap }; }
+      if (!best || best.gap > 4 * MIN_DAY) { end = (preds.get(c.code) || []).some(r => A.get(r.pred) && !A.get(r.pred).complete) ? "gap" : "no predecessor"; break; } c = best.p; }
+    return { path, end };
+  }
+  function scheduleCheck(sch, s, override) {
+    const a = sch.activities, r = sch.relations, D = sch.data_date, A = byCode(sch); const rows = [], detail = {}; const open = a.filter(x => !x.complete);
+    const pick = x => ({ code: x.code, name: x.name, phase: x.phase, orig_dur: x.orig_dur, total_float: x.total_float, start: x.start, finish: x.finish });
+    const add = (group, check, rule, bad, outOf, sev, extra) => { rows.push({ group, check, rule, count: bad.length, out_of: outOf, result: bad.length ? sev : "Pass", note: extra || "" }); detail[check] = bad; };
+    const rel = x => ({ pred: x.pred, pred_name: (A.get(x.pred) || {}).name, succ: x.succ, succ_name: (A.get(x.succ) || {}).name, type: x.type, lag: x.lag });
+    const nR = r.length + " relationships", nA = a.length + " activities";
+    add("Logic", "Lags", "No lags", r.filter(x => x.lag > 0).map(rel), nR, "Fail");
+    add("Logic", "Leads (negative lags)", "No leads", r.filter(x => x.lag < 0).map(rel), nR, "Fail");
+    add("Logic", "Start-to-finish relationships", "No SF relationships", r.filter(x => x.type === "SF").map(rel), nR, "Fail");
+    add("Logic", "Constraints", "No constraints at all, including M130", a.filter(x => x.cstr_type || x.cstr_type2).map(x => ({ ...pick(x), constraint: x.constraint })), nA, "Fail");
+    const hasPred = new Set(r.map(x => x.succ)), hasSucc = new Set(r.map(x => x.pred));
+    let first = null, last = null; for (const x of a) { if (nn(x.start) && (!first || x.start < first.start)) first = x; if (nn(x.finish) && (!last || x.finish > last.finish)) last = x; }
+    add("Logic", "Open ends", "Every activity has a predecessor and a successor (except the project start and finish)", open.filter(x => (!hasPred.has(x.code) && x !== first) || (!hasSucc.has(x.code) && x !== last)).map(x => ({ ...pick(x), missing: [!hasPred.has(x.code) && x !== first ? "predecessor" : "", !hasSucc.has(x.code) && x !== last ? "successor" : ""].filter(Boolean).join(" + ") })), nA, "Fail");
+    const fs = r.filter(x => x.type !== "FS"); add("Logic", "Non-FS relationships", "Mostly finish-to-start (at least 90 %)", fs.length / Math.max(1, r.length) > 0.1 ? fs.map(rel) : [], nR, "Warning", Math.round((1 - fs.length / Math.max(1, r.length)) * 100) + "% FS");
+    const seqBad = []; const map = matchTemplate(sch, override);
+    if (map.m110 && map.m110a && !r.some(x => x.pred === map.m110 && x.succ === map.m110a && x.type === "FS")) seqBad.push({ code: map.m110a, name: "Start of PSUA is not linked FS after Ready for PSUA (" + map.m110 + ")" });
+    if (map.m110) { const pc = r.filter(x => x.succ === map.m110).map(x => A.get(x.pred)).filter(p => p && /pre.?comm/i.test(p.phase + " " + p.name + " " + p.wbs)); if (!pc.length) seqBad.push({ code: map.m110, name: "Ready for PSUA is not linked to pre-commissioning activities" }); }
+    add("Logic", "Milestone sequence", "Ready for PSUA follows pre-commissioning; Start of PSUA is FS after Ready for PSUA", seqBad, "", "Fail");
+    const comp = map.m130 || findCompletion(a); const dp = comp ? drivingPathOf(sch, comp) : { path: [], end: "" }; const cpBad = [];
+    if (!comp) cpBad.push({ code: "", name: "No completion milestone (M130) found" });
+    else { const c = A.get(comp); if (!c.critical) cpBad.push({ code: comp, name: "M130 is not critical (total float " + c.total_float + " wd)" });
+      const o = dp.path[0]; if (o && dp.end !== "in progress" && nn(o.start) && day(o.start) - Math.max(D, first ? day(first.start) : D) > 7) cpBad.push({ code: o.code, name: "The path driving M130 stops at " + o.code + " '" + o.name + "' (" + fmtT(o.start) + "): " + (dp.end === "gap" ? "a gap or constraint, not logic, sets its date" : "it has no predecessor") });
+      const after = new Set([comp]); const st = [comp]; const sm = new Map(); r.forEach(x => { if (!sm.has(x.pred)) sm.set(x.pred, []); sm.get(x.pred).push(x.succ); });
+      while (st.length) for (const n of sm.get(st.pop()) || []) if (!after.has(n)) { after.add(n); st.push(n); }
+      open.filter(x => nn(x.finish) && x.finish > c.finish && !after.has(x.code)).forEach(x => cpBad.push({ code: x.code, name: x.name + " finishes after M130 without being linked after it" })); }
+    add("Critical path", "Continuous critical path", "One continuous driving path from the project start to M130; M130 critical; nothing unlinked after M130", cpBad, dp.path.length + " activities on the driving path", "Fail");
+    add("Float & durations", "Negative float", "No negative float", open.filter(x => nn(x.total_float) && x.total_float < 0).map(pick), nA, "Fail");
+    add("Float & durations", "High float", "Total float not above " + s.xer_high_float_days + " working days", open.filter(x => nn(x.total_float) && x.total_float > s.xer_high_float_days).map(pick), nA, "Warning");
+    const exempt = /fabricat|manufactur|deliver|shipping|transport|\bFAT\b|production|procure/i;
+    add("Float & durations", "Long durations", "Activities not longer than " + s.xer_long_duration_days + " working days (except fabrication and delivery)", open.filter(x => !x.milestone && nn(x.orig_dur) && x.orig_dur > s.xer_long_duration_days && !exempt.test(x.name)).map(pick), nA, "Warning");
+    const m = sch.meta; const st = [];
+    if (m.retained_logic && m.retained_logic !== "Y") st.push({ setting: "Retained logic", value: "Progress override / actual dates", expected: "Retained logic" });
+    if (m.float_type && m.float_type !== "FT_FF") st.push({ setting: "Total float", value: { FT_SF: "Start float", FT_Smallest: "Smallest of start and finish" }[m.float_type] || m.float_type, expected: "Finish float" });
+    add("P6 settings", "Scheduling options", "Retained logic; total float calculated on finish dates", st, m.float_type === undefined ? "re-upload to read all options" : "", "Fail");
+    const badMs = a.filter(x => x.milestone && nn(x.orig_dur) && x.orig_dur > 0).map(x => ({ ...pick(x), issue: "milestone with a duration" }));
+    if (a.some(x => x.task_type)) a.filter(x => x.milestone).forEach(x => { const startish = /^(start|commence)(?!\s*-?\s*up)/i.test(x.name) && !/complet|conduct/i.test(x.name); if (startish && x.task_type === "TT_FinMile") badMs.push({ ...pick(x), issue: "start event set as a finish milestone" }); else if (!startish && x.task_type === "TT_Mile" && /complet|finish|issued|done|ready|award|signed|close/i.test(x.name)) badMs.push({ ...pick(x), issue: "finish event set as a start milestone" }); });
+    add("Coding", "Milestones", "Milestones have zero duration and the right type (start / finish)", badMs, a.filter(x => x.milestone).length + " milestones", "Warning");
+    const hasCodes = a.some(x => x.codes); if (hasCodes) { const tn = new Set(); a.forEach(x => Object.keys(x.codes || {}).forEach(k => tn.add(k))); const ph = [...tn].find(k => /phase/i.test(k)), ar = [...tn].find(k => /area/i.test(k));
+      add("Coding", "Activity codes", "Every activity has a WBS, a Phase code" + (ar ? " and an Area code" : "") + " (" + [ph, ar].filter(Boolean).join(", ") + ")", a.filter(x => !x.wbs || (ph && !(x.codes || {})[ph]) || (ar && !(x.codes || {})[ar])).map(x => ({ ...pick(x), missing: [!x.wbs ? "WBS" : "", ph && !(x.codes || {})[ph] ? ph : "", ar && !(x.codes || {})[ar] ? ar : ""].filter(Boolean).join(", ") })), nA, "Warning"); }
+    else rows.push({ group: "Coding", check: "Activity codes", rule: "Every activity has a WBS, Phase and Area code", count: null, out_of: "re-upload the file to read activity codes", result: "Not checked", note: "" });
+    const nm = new Map(); a.forEach(x => { const k = x.name.toLowerCase().replace(/\s+/g, " ").trim(); nm.set(k, (nm.get(k) || []).concat(x)); });
+    add("Coding", "Duplicate activity names", "No two activities with the same name", [...nm.values()].filter(v => v.length > 1).flat().map(pick), nA, "Warning");
+    add("Dates", "Actual dates after the data date", "No actual date after the data date", a.filter(x => (nn(x.act_start) && day(x.act_start) > D) || (nn(x.act_finish) && day(x.act_finish) > D)).map(pick), nA, "Fail");
+    const exp = { Engineering: s.xer_wd_engineering, Procurement: s.xer_wd_procurement, Construction: s.xer_wd_construction }; const calBad = [], holBad = [];
+    const lastD = last ? day(last.finish) : D; const use = new Map(); a.filter(x => !x.milestone).forEach(x => { const f = famOf(x.phase); if (!f) return; const k = f + "\u0000" + x.calendar; use.set(k, (use.get(k) || 0) + 1); });
+    const cal = {}; sch.calendars.forEach(c => cal[c.calendar] = c);
+    for (const [k, n] of use) { const [f, cn] = k.split("\u0000"); const c = cal[cn]; if (!c) continue;
+      if (nn(c.work_days) && c.work_days !== exp[f]) calBad.push({ calendar: cn, used_by: n + " " + f, working_week: c.working_week, expected: exp[f] + " days" });
+      if (f !== "Procurement" && c.hol) { const hs = new Set(c.hol); const wk = c.wk; const miss = OMAN_HOLIDAYS.filter(h => h.day >= D && h.day <= lastD && !hs.has(h.day) && (!wk || wk[new Date(h.day * 864e5).getUTCDay()]));
+        if (miss.length) holBad.push({ calendar: cn, used_by: n + " " + f, missing: miss.length + " days", e_g: miss.slice(0, 4).map(h => h.name + " " + new Date(h.day * 864e5).toISOString().slice(0, 10)).join(", ") }); } }
+    add("Calendars", "Working week", "Engineering " + exp.Engineering + " days, Procurement " + exp.Procurement + ", Construction " + exp.Construction, calBad, "", "Fail");
+    if (sch.calendars.some(c => c.hol)) add("Calendars", "Oman public holidays", "Engineering and construction calendars include every Oman public holiday up to the project finish", holBad, "", "Fail");
+    else rows.push({ group: "Calendars", check: "Oman public holidays", rule: "Calendars include every Oman public holiday", count: null, out_of: "re-upload the file to read holiday dates", result: "Not checked", note: "" });
+    const sop = sopCheck(sch, s, override); const sb = sop.filter(x => x.result === "Red");
+    add("Milestones", "SOP / GU-484 milestones", "Contractor dates on or before the SOP / GU-484 targets", sb.map(x => ({ code: x.code, name: x.label, date: x.date, target: x.target, days_late: x.diff })), sop.filter(x => nn(x.target)).length + " milestones with a rule", "Fail");
+    const miss = sop.filter(x => x.result === "Missing"); add("Milestones", "Key milestones present", "Every key milestone exists in the schedule", miss.map(x => ({ code: "", name: x.label })), MS_TEMPLATE.length + " key milestones", "Warning");
+    const lt = leadTimes(sch, override && override.__lead); const lr = lt.filter(x => x.result === "Red");
+    add("Procurement", "Long-lead delivery times", "PO to delivery on site not longer than the benchmark", lr.map(x => ({ package: x.package, weeks: x.weeks, benchmark: x.bench + " (" + x.bench_weeks + " w)", longer_by_weeks: x.diff })), lt.filter(x => x.bench).length + " packages with a benchmark", "Fail");
+    return { rows, detail, sop, lead: lt, driving: dp };
+  }
+
   /* rows: stored schedules of one project [{id, kind, data_date, approval_date, reason, ...}]; get(id) -> parsed schedule */
   function baselines(rows) {
     const b = rows.filter(r => r.kind === "baseline"); const rb = stable(rows.filter(r => r.kind === "rebaseline"), (x, y) => cmp(x.approval_date || x.data_date, y.approval_date || y.data_date));
@@ -1273,7 +1436,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     return out.filter(Boolean);
   }
 
-  const api = { famOf, XER_DEFAULTS, XER_LABELS, XERError, parseXER, pack, unpack, analyseUpdate, logicChanges, qualityChecks, findCompletion, keyMilestones,
+  const api = { famOf, MS_TEMPLATE, FRONT_IDS, SOP_DEFAULTS, SOP_LABELS, OMAN_HOLIDAYS, BENCH, matchTemplate, sopCheck, leadTimes, scopeMatch, scheduleCheck, packages, XER_DEFAULTS, XER_LABELS, XERError, parseXER, pack, unpack, analyseUpdate, logicChanges, qualityChecks, findCompletion, keyMilestones,
     baselines, activeBaseline, history, milestoneHistory, trend, headline, fmtT, day, byCode, REBASELINE_REASONS: ["Added scope", "Shutdown change", "Intermediate milestone change", "Client delay", "Design change", "Other"] };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.XER = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);
@@ -1698,7 +1861,7 @@ const $ = s => document.querySelector(s);
 const E = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const M = window.MPTR;
 const X = window.XER;
-const ALLDEF = () => ({ ...M.DEFAULT_SETTINGS, ...X.XER_DEFAULTS });
+const ALLDEF = () => ({ ...M.DEFAULT_SETTINGS, ...X.XER_DEFAULTS, ...X.SOP_DEFAULTS });
 const S = { db: null, dl: null, projects: [], reports: [], schedules: [], sparts: {}, xKey: "", xHist: null, ssub: "monthly", xsub: "milestones", xupd: null, parts: {}, pid: null, settings: ALLDEF(), memory: false, hist: null, histKey: "", sub: "summary", mat: 0, pending: null, loaded: { p: false, r: false } };
 const RAG = ["Red", "Amber", "Green", "Grey"], RC = { Red: "var(--red)", Amber: "var(--amber)", Green: "var(--green)", Grey: "var(--grey)" };
 const fd = M.fmt, nn = M.nn;
@@ -1919,21 +2082,35 @@ async function renderAnalysis() {
   const f = { summary: subSummary, materials: subMaterials, buildup: subBuildup, heat: subHeat, margin: subMargin, actions: subActions, changes: subChanges, quality: subQuality, export: subExport }[S.sub];
   f($("#sub"), H, h);
 }
+function replyText(H) {
+  const a = H.analysis, k = a.kpis, p = proj();
+  const late = M.sortBy(a.mats.filter(m => !m.delivered && (m.rag === "Red" || m.rag === "Amber")), (x, y) => (x.realistic_margin_days ?? 1e9) - (y.realistic_margin_days ?? 1e9));
+  const line = m => `- Item ${m.sl_no} ${m.description}: ${m.rag === "Red" ? "LATE" : "at risk"} – ROS forecast ${M.fmtY(m.delivery_forecast)} vs required ${M.fmtY(m.required_on_site)}` +
+    (nn(m.realistic_margin_days) ? ` (realistic margin ${m.realistic_margin_days > 0 ? "+" : ""}${m.realistic_margin_days} d)` : "") + (m.overdue_count ? `; overdue: ${m.overdue_milestones}` : m.first_delay_stage && m.first_delay_stage !== "—" ? `; delay started at ${m.first_delay_stage}` : "") + ".";
+  return `Subject: ${p.name} – MPTR review, report dated ${M.fmtY(k.data_date)}\n\nDear Sir,\n\nWe have reviewed the MPTR dated ${M.fmtY(k.data_date)}. ${k.red} of ${k.materials} materials are rated red (late) and ${k.amber} amber (at risk) against the Required On Site date:\n\n` +
+    (late.length ? late.map(line).join("\n") : "- No material is late or at risk.") +
+    `\n\nPlease provide for each item above the reason for the delay, the recovery actions and confirmed dates, and update the MPTR accordingly before the next weekly report.\n\nRegards,`;
+}
 function subSummary(el, H) {
   const a = H.analysis, k = a.kpis, c = H.comparison;
   const gap = nn(k.actual_pct) && nn(k.plan_pct) ? (k.actual_pct - k.plan_pct) * 100 : null;
-  const top = M.sortBy(a.mats.filter(m => !m.delivered && m.rag !== "Grey"), (x, y) => (x.realistic_margin_days ?? 1e9) - (y.realistic_margin_days ?? 1e9)).slice(0, 6);
-  const lost = c ? M.sortBy(c.materials.filter(m => (m.margin_change || 0) < 0), (x, y) => x.margin_change - y.margin_change) : [];
+  const top = M.sortBy(a.mats.filter(m => !m.delivered && (m.rag === "Red" || m.rag === "Amber")), (x, y) => (x.realistic_margin_days ?? 1e9) - (y.realistic_margin_days ?? 1e9)).slice(0, 5);
+  const lost = c ? M.sortBy(c.materials.filter(m => (m.margin_change || 0) < 0), (x, y) => x.margin_change - y.margin_change).slice(0, 5) : [];
   const verdict = c ? c.summary.verdict : "First report – no weekly comparison yet";
-  el.innerHTML = `<p class="note ${k.overall === "Red" ? "err" : k.overall === "Amber" ? "warn" : "good"}"><b>Overall ${E(k.overall)}.</b> ${E(verdict)}${c ? ` since ${M.fmtY(c.summary.prev_date)}: ${c.summary.new_delays} new delays, ${c.summary.worse} worse, ${c.summary.improved + c.summary.recovered} improved or recovered, ${c.summary.milestones_completed} milestones completed.` : "."}</p>
+  el.innerHTML = `<p class="note ${k.overall === "Red" ? "err" : k.overall === "Amber" ? "warn" : "good"}"><b>Overall ${E(k.overall)}.</b> ${E(verdict)}${c ? ` since ${M.fmtY(c.summary.prev_date)}: ${c.summary.new_delays} new delays, ${c.summary.worse} worse, ${c.summary.improved + c.summary.recovered} improved.` : "."}</p>
   ${ragBar(k)}<div class="legend">${RAG.map(r => `<span><i style="background:${RC[r]}"></i>${r} ${k[r.toLowerCase()]}</span>`).join("")}</div>
-  <div class="kpis"><div><b>${k.delayed}</b><span>Materials delayed</span></div><div><b>${k.overdue_activities}</b><span>Overdue milestones</span></div><div><b>${k.due_soon}</b><span>Due in the next ${a.settings.upcoming_window_days} days</span></div>
-  <div><b>${pct(k.actual_pct)}</b><span>Actual progress vs ${pct(k.plan_pct)} plan${nn(gap) ? ` (<span class="${gap < 0 ? "late" : "ok"}">${gap > 0 ? "+" : ""}${gap.toFixed(1)} pts</span>)` : ""}</span></div>
-  <div><b class="late">${k.negative_realistic_margin}</b><span>Late against Required On Site (realistic)</span></div><div><b>${k.high_priority_actions}</b><span>High-priority actions</span></div></div>
-  <h3>Closest to (or past) the Required On Site date</h3>
-  ${table([["Item", m => E(m.sl_no)], ["Material", m => E(m.description)], ["RAG", m => rag(m.rag)], ["Required on site", m => fd(m.required_on_site)], ["Contractor ROS", m => fd(m.delivery_forecast)], ["Margin (d)", m => marg(m.margin_days), "n"],
-    ["Realistic margin (d)", m => marg(m.realistic_margin_days), "n"], ["Delay started at", m => E(m.first_delay_stage)]], top)}
-  ${c ? `<h3>Margin lost this week</h3>${lost.length ? table([["Item", m => E(m.sl_no)], ["Material", m => E(m.description)], ["Margin last week", m => marg(m.prev_margin), "n"], ["Now", m => marg(m.margin), "n"], ["Change", m => late(-m.margin_change), "n"], ["Caused by", m => E(m.slip_caused_by || "—")]], lost) : `<p class="note good">No material lost margin this week.</p>`}` : ""}`;
+  <p class="pline"><b>${k.negative_realistic_margin}</b> late against Required On Site · <b>${k.overdue_activities}</b> overdue milestones · progress ${pct(k.actual_pct)} vs ${pct(k.plan_pct)} plan${nn(gap) ? ` (<span class="${gap < 0 ? "late" : "ok"}">${gap > 0 ? "+" : ""}${gap.toFixed(1)} pts</span>)` : ""}</p>
+  <h3>Most urgent (${top.length})</h3>
+  ${top.length ? table([["Material", m => `<b>${E(m.sl_no)}</b> ${E(m.description)}`], ["RAG", m => rag(m.rag)], ["Required on site", m => fd(m.required_on_site)], ["Contractor ROS", m => fd(m.delivery_forecast)], ["Realistic margin (d)", m => marg(m.realistic_margin_days), "n"]], top, "compact") : `<p class="note good">No material is late or at risk.</p>`}
+  ${lost.length ? `<h3>Margin lost this week</h3>${table([["Material", m => `<b>${E(m.sl_no)}</b> ${E(m.description)}`], ["Margin last week", m => marg(m.prev_margin), "n"], ["Now", m => marg(m.margin), "n"], ["Caused by", m => E(m.slip_caused_by || "—")]], lost, "compact")}` : ""}
+  <h3>Reply to the contractor</h3><p class="small mute">Only the late and at-risk materials. Edit it if needed, then copy it or open it in your email app.</p>
+  <textarea id="reply" rows="12" style="width:100%;box-sizing:border-box;font:inherit;font-size:15px;padding:10px;border:1px solid var(--line);border-radius:10px">${E(replyText(H))}</textarea>
+  <div class="row"><button class="pri" type="button" id="rcopy">Copy</button><button type="button" id="rmail">Open in email</button><button type="button" id="rdl">Download .txt</button></div><p id="rmsg" class="small mute"></p>`;
+  const txt = () => $("#reply").value;
+  $("#rcopy").onclick = async () => { try { await navigator.clipboard.writeText(txt()); $("#rmsg").textContent = "Copied."; } catch (e) { $("#reply").select(); $("#rmsg").textContent = "Select all and copy."; } };
+  $("#rmail").onclick = () => { const t = txt(); const m = t.match(/^Subject: (.*)\n\n/); location.href = "mailto:?subject=" + encodeURIComponent(m ? m[1] : "MPTR review") + "&body=" + encodeURIComponent(m ? t.slice(m[0].length) : t); };
+  $("#rdl").onclick = async () => { const n = `MPTR reply ${proj().name} ${M.iso(H.analysis.kpis.data_date)}.txt`.replace(/[^\w .-]+/g, "_"); const data = new TextEncoder().encode(txt());
+    try { if (STANDALONE) saveFile(n, data); else { if (!S.dl) S.dl = await window.claude.use("downloads"); await S.dl.save({ filename: n, data }); } $("#rmsg").textContent = "Saved: " + n; } catch (e) { $("#rmsg").textContent = "Could not save: " + (e.message || e.code); } };
 }
 let ragFilter = "All";
 function subMaterials(el, H) {
@@ -1947,7 +2124,9 @@ function subMaterials(el, H) {
 }
 const WK = { plan: ["var(--blue)", "Planned / forecast date"], late: ["var(--red)", "Stage added delay"], early: ["var(--green)", "Stage recovered time"], push: ["#f2994a", "Realistic push (passed forecast)"] };
 function subBuildup(el, H) {
-  const a = H.analysis; const i = Math.min(S.mat, a.mats.length - 1); const m = a.mats[i];
+  const a = H.analysis; const pool = ragFilter === "All" ? a.mats : a.mats.filter(x => x.rag === ragFilter);
+  if (!pool.length) { el.innerHTML = bfTabs(a) + `<p class="note good">No ${E(ragFilter.toLowerCase())} materials.</p>`; bfWire(el, H); return; }
+  if (!pool.includes(a.mats[S.mat])) S.mat = a.mats.indexOf(pool[0]); const i = S.mat; const m = a.mats[i];
   const steps = M.waterfall(a, m.material_key); const g = M.trackedOf(a, m.material_key);
   let wf = `<p class="mute">No planned delivery date for this material.</p>`;
   if (steps.length) {
@@ -1958,7 +2137,7 @@ function subBuildup(el, H) {
     <div class="wf">${steps.map(s => { const x0 = X(Math.min(s.start, s.end)), x1 = X(Math.max(s.start, s.end)); const w = Math.max(x1 - x0, .6);
       return `<div>${E(s.label)}</div><div class="tr"><span class="b" style="left:${x0}%;width:${w}%;background:${WK[s.kind][0]}"></span>${nn(m.required_on_site) ? mk(m.required_on_site, "Required On Site") : ""}<span class="t" style="left:calc(${x0 + w}% + 4px)">${s.days ? (s.days > 0 ? "+" : "") + s.days + " d" : fd(s.start)}</span></div>`; }).join("")}</div>`;
   }
-  el.innerHTML = `<p class="row"><label>Material <select id="matsel">${a.mats.map((x, j) => `<option value="${j}"${j === i ? " selected" : ""}>${E(x.sl_no)} – ${E(x.description)}</option>`).join("")}</select></label> ${rag(m.rag)}</p>
+  el.innerHTML = bfTabs(a) + `<p class="row"><label>Material <select id="matsel">${pool.map(x => { const j = a.mats.indexOf(x); return `<option value="${j}"${j === i ? " selected" : ""}>${E(x.sl_no)} – ${E(x.description)}</option>`; }).join("")}</select></label> ${rag(m.rag)}</p>
   <div class="kpis"><div><b>${fd(m.planned_delivery)}</b><span>Planned delivery</span></div><div><b>${fd(m.required_on_site)}</b><span>Required On Site</span></div>
   <div><b>${fd(m.delivery_forecast)}</b><span>Contractor ROS · margin ${marg(m.margin_days)} d</span></div><div><b>${fd(m.realistic_delivery)}</b><span>Realistic ROS · margin ${marg(m.realistic_margin_days)} d</span></div></div>
   <p><b>Delay started at:</b> ${E(m.first_delay_stage)}${m.first_delay_days ? " (+" + m.first_delay_days + " d)" : ""} · <b>Main source:</b> ${E(m.main_delay_source)}${m.compression_days ? ` · <span class="late">Remaining stages squeezed by ${m.compression_days} d</span>` : ""}</p>
@@ -1968,8 +2147,10 @@ function subBuildup(el, H) {
   ${table([["Milestone", x => `${E(x.activity)}<div class="small mute">${E(x.phase)}</div>`], ["Plan", x => fd(x.plan)], ["Forecast", x => fd(x.forecast)], ["Actual", x => fd(x.actual)], ["Status", x => `<span class="${x.status === "Overdue" ? "late" : ""}">${E(x.status)}${x.overdue_days ? " " + x.overdue_days + " d" : ""}</span>`],
     ["vs plan (d)", x => late(x.variance_days), "n"], ["Added by stage", x => late(x.added_days), "n"], ["Realistic", x => fd(x.realistic) + (x.push_days ? ` <span class="late">+${x.push_days}</span>` : "")], ["Responsible", x => E(x.responsible)]], g)}
   ${Object.keys(m.remarks || {}).length ? `<h3>Latest remarks</h3><p class="small">${E(m.latest_remarks || "—")}</p>` : ""}`;
-  $("#matsel").onchange = e => { S.mat = +e.target.value; subBuildup(el, H); };
+  $("#matsel").onchange = e => { S.mat = +e.target.value; subBuildup(el, H); }; bfWire(el, H);
 }
+const bfTabs = a => `<div class="tabs">${["All", ...RAG].map(r => `<button type="button" data-bf="${r}" aria-pressed="${ragFilter === r}">${r} ${r === "All" ? a.mats.length : a.kpis[r.toLowerCase()]}</button>`).join("")}</div>`;
+function bfWire(el, H) { el.querySelectorAll("[data-bf]").forEach(b => b.onclick = () => { ragFilter = b.dataset.bf; subBuildup(el, H); }); }
 function subHeat(el, H) {
   const a = H.analysis; const defs = a.report.defs.filter(d => !d.plan_only); const by = {};
   a.acts.forEach(x => by[x.material_key + "\u0000" + x.order] = x);
@@ -2126,9 +2307,10 @@ async function renderHistory() {
 // ---------------------------------------------------------------- settings
 function renderSettings() {
   const f = $("#setform");
-  const fld = (k, lab) => `<p><label for="s_${k}">${E(lab)}</label><br><input type="number" min="0" step="1" id="s_${k}" value="${S.settings[k]}"></p>`;
+  const fld = (k, lab) => `<p><label for="s_${k}">${E(lab)}</label><br><input type="number"${k.startsWith("sop_") ? "" : ` min="0"`} step="1" id="s_${k}" value="${S.settings[k]}"></p>`;
   f.innerHTML = `<h3>MPTR (weekly)</h3>` + Object.keys(M.DEFAULT_SETTINGS).map(k => fld(k, M.SETTING_LABELS[k])).join("") +
     `<h3>P6 schedule (monthly)</h3>` + Object.keys(X.XER_DEFAULTS).map(k => fld(k, X.XER_LABELS[k])).join("") +
+    `<h3>Schedule check – SOP / GU-484 milestone rules (days)</h3>` + Object.keys(X.SOP_DEFAULTS).map(k => fld(k, X.SOP_LABELS[k])).join("") +
     `<div class="row"><button class="pri" type="submit">Save thresholds</button><button type="button" id="sdef">Restore defaults</button></div><p id="smsg" class="small"></p>`;
   $("#sdef").onclick = async () => { await saveSettings(ALLDEF()); renderSettings(); };
   const bk = $("#backup"); if (!STANDALONE) { bk.hidden = true; return; }
@@ -2143,7 +2325,7 @@ function renderSettings() {
     catch (er) { $("#bkmsg").textContent = "Could not restore: " + er.message; } e.target.value = ""; };
 }
 async function saveSettings(v) { try { await store.set("config/thresholds", v); S.settings = { ...ALLDEF(), ...v }; S.histKey = ""; S.xKey = ""; $("#smsg").textContent = "Saved. All analyses use the new thresholds."; } catch (e) { $("#smsg").textContent = "Could not save (" + (e.code || e.message) + ")."; } }
-$("#setform").addEventListener("submit", e => { e.preventDefault(); const v = {}; const d = ALLDEF(); for (const k in d) { const n = parseInt($("#s_" + k).value, 10); v[k] = isNaN(n) || n < 0 ? d[k] : n; } saveSettings(v); });
+$("#setform").addEventListener("submit", e => { e.preventDefault(); const v = {}; const d = ALLDEF(); for (const k in d) { const n = parseInt($("#s_" + k).value, 10); v[k] = isNaN(n) || (n < 0 && !k.startsWith("sop_")) ? d[k] : n; } saveSettings(v); });
 
 // ---------------------------------------------------------------- P6 schedule (XER)
 const KINDS = { baseline: "Baseline", rebaseline: "Re-baseline", update: "Monthly update" };
@@ -2173,7 +2355,7 @@ async function scheduleRows() {
     ["Forecast", r => ft(r.x.completion.forecast)], ["vs active baseline (d)", r => late(r.x.completion.var_bl), "n"], ["vs last month (d)", r => late(r.x.completion.var_prev), "n"],
     ["Critical", r => r.x.kpis.critical, "n"], ["Quality fails", r => r.x.kpis.quality_fail, "n"], ["Rating", r => rag(r.x.kpis.overall)]], rows);
 }
-const SSUBS = [["monthly", "Monthly analysis"], ["mhist", "Milestone history & trend"], ["supload", "Upload schedule"], ["stored", "Stored schedules"]];
+const SSUBS = [["monthly", "Monthly analysis"], ["mhist", "Milestone history & trend"], ["check", "Schedule check"], ["link", "MPTR ↔ P6"], ["supload", "Upload schedule"], ["stored", "Stored schedules"]];
 async function renderSchedule() {
   const el = $("#sch");
   if (!S.loaded.p) { el.innerHTML = `<p class="mute">Loading…</p>`; return; }
@@ -2184,6 +2366,8 @@ async function renderSchedule() {
   const box = $("#ssub"); const rows = schedRows(S.pid);
   if (S.ssub === "supload") return schedUpload(box);
   if (S.ssub === "stored") return schedStored(box, rows);
+  if (S.ssub === "check") return schedCheck(box, rows);
+  if (S.ssub === "link") return schedLink(box, rows);
   if (!rows.some(r => r.kind === "baseline")) { box.innerHTML = `<p class="note">Upload the project's approved baseline first (<b>Upload schedule</b>), then each monthly update.</p>`; return; }
   box.innerHTML = `<p class="mute">Analysing the schedules…</p>`;
   const H = await xhistory(S.pid);
@@ -2196,7 +2380,9 @@ function blLabel(r) { return !r ? "—" : r.kind === "rebaseline" ? `re-baseline
 let relPick = "Risky", qPick = "", allAlerts = false, chooseMs = false;
 function frontMs(x) {   // the project's summary milestones, in schedule order
   const p = proj(); const pick = p && Array.isArray(p.front_ms) && p.front_ms.length ? new Set(p.front_ms) : null;
-  let l = pick ? x.milestones.filter(m => pick.has(m.code)) : x.milestones.filter(m => /^M\d/.test(m.code) || m.is_completion);
+  let l; if (pick) l = x.milestones.filter(m => pick.has(m.code));
+  else { const mp = X.matchTemplate(x.current, p && p.ms_map); const want = new Set(X.FRONT_IDS.map(id => mp[id]).filter(Boolean)); l = x.milestones.filter(m => want.has(m.code) || m.is_completion);
+    if (l.length < 3) l = x.milestones.filter(m => /^M\d/.test(m.code) || m.is_completion); }
   if (l.length < 3) l = x.milestones; return l;
 }
 const progLine = p => nn(p.planned_pct) ? `${p.actual_pct.toFixed(1)}% actual vs ${p.planned_pct.toFixed(1)}% planned (${p.gap_pts > 0 ? "+" : ""}${p.gap_pts.toFixed(1)} pts) · BEI ${p.bei ?? "—"}` : "—";
@@ -2231,9 +2417,11 @@ function schedMonthly(box, H) {
     mb.innerHTML = table([["Milestone", m => dm(m, `<b>${E(m.code)}</b> ${E(m.name)}`)], ["Baseline", m => dm(m, ft(m.bl_finish))], ["Forecast / actual", m => dm(m, ft(m.finish) + (m.complete ? " ✓" : ""))], ["vs baseline (d)", m => m.complete ? dm(m, dd(m.var_bl)) : late(m.var_bl), "n"], ["vs last month (d)", m => m.complete ? dm(m, dd(m.var_prev)) : late(m.var_prev), "n"], ["", m => m.complete ? `<span class="rag Grey">Done</span>` : rag(m.rag)]], fm, "compact"); }
   const xb = $("#xbody"); const A = [["Activity ID", a => E(a.code)], ["Activity", a => E(a.name)]]; const yes = v => v ? `<span class="rag Amber">yes</span>` : "";
   const k = x.kpis;
-  if (S.xsub === "milestones") xb.innerHTML = table([["ID", m => `<b>${E(m.code)}</b>`], ["Milestone", m => m.is_completion ? `<b>${E(m.name)}</b>` : E(m.name)], ["Status", m => E(m.status)], ["Original BL", m => ft(m.ob_finish)], ["Active BL", m => ft(m.bl_finish)],
-      ["Last month", m => ft(m.prev_finish)], ["Forecast / actual", m => ft(m.finish)], ["vs active BL (d)", m => late(m.var_bl), "n"], ["vs original (d)", m => late(m.var_ob), "n"], ["vs last month (d)", m => late(m.var_prev), "n"], ["RAG", m => rag(m.rag)]], x.milestones) +
-    `<p class="small mute">All key milestones in schedule order. Days are calendar days; positive = later.</p>`;
+  if (S.xsub === "milestones") { const sop = new Map(X.sopCheck(x.current, S.settings, (proj() || {}).ms_map).filter(z => z.code).map(z => [z.code, z]));
+    xb.innerHTML = table([["ID", m => `<b>${E(m.code)}</b>`], ["Milestone", m => m.is_completion ? `<b>${E(m.name)}</b>` : E(m.name)], ["Status", m => E(m.status)], ["Original BL", m => ft(m.ob_finish)], ["Active BL", m => ft(m.bl_finish)],
+      ["Last month", m => ft(m.prev_finish)], ["Forecast / actual", m => ft(m.finish)], ["vs active BL (d)", m => late(m.var_bl), "n"], ["vs original (d)", m => late(m.var_ob), "n"], ["vs last month (d)", m => late(m.var_prev), "n"], ["RAG", m => rag(m.rag)],
+      ["SOP target", m => sop.get(m.code) && nn(sop.get(m.code).target) ? M.fmtY(sop.get(m.code).target) : ""], ["vs SOP (d)", m => sop.get(m.code) ? late(sop.get(m.code).diff) : "", "n"]], x.milestones) +
+    `<p class="small mute">All key milestones in schedule order. Days are calendar days; positive = later. SOP target = the SOP / GU-484 rule applied to this update's own anchor dates (see Schedule check).</p>`; }
   else if (S.xsub === "cp") { const dp = x.driving_path; const b = x.previous ? "var_prev" : "var_bl";
     xb.innerHTML = `<div class="kpis"><div><b>${k.critical}</b><span>Critical activities</span></div><div><b>${x.critical_joined.length}</b><span>Joined this month</span></div><div><b>${x.critical_left.length}</b><span>Left this month</span></div><div><b>${dp.length}</b><span>Activities driving ${E(cc)}</span></div></div>
     <h3>Path driving ${E(cc)} (${dp.length})</h3>` + (dp.length ? `<p class="small mute">Traced back from ${E(cc)} through each activity's driving predecessor. ${dp[0] ? "It starts at " + E(dp[0].code) + (x.driving_end === "data date" ? ", which has not started although it could, so it moves with the data date." : x.driving_end === "in progress" ? ", which is in progress." : " (" + E(x.driving_end) + ").") : ""} "Added" = days this activity added to the path ${x.previous ? "since last month" : "vs the baseline"}.</p>` +
@@ -2369,6 +2557,85 @@ async function renderComments(xb, x, rowId) {
   draw();
 }
 const compLine = x => { const c = x.completion; return c.code ? `${c.code} forecast ${ft(c.forecast)} (${nn(c.var_bl) ? (c.var_bl > 0 ? "+" : "") + c.var_bl + " d vs baseline" : ""})` : ""; };
+// ---------------------------------------------------------------- schedule check (baseline review) and MPTR link
+async function saveProj(fields) { const pr = proj(); const { id: _i, ...rest } = pr; const next = { ...rest, ...fields };
+  try { await quietSet("projects/" + pr.id, next); Object.assign(pr, fields); S.xKey = ""; return true; } catch (e) { status("Could not save (" + (e.code || e.message) + ").", "err"); return false; } }
+const RCLS = { Fail: "Red", Warning: "Amber", Pass: "Green", "Not checked": "Grey", Red: "Red", Amber: "Amber", Green: "Green", Missing: "Red", Covered: "Green", Partly: "Amber", "No benchmark": "Grey", Fixed: "Grey", "No anchor": "Grey" };
+const pill = r => `<span class="rag ${RCLS[r] || "Grey"}">${E(r)}</span>`;
+const fdy = d => nn(d) ? M.fmt(d) : "—";
+let chkPick = "", chkDet = "";
+async function schedCheck(box, rows) {
+  if (!rows.length) { box.innerHTML = `<p class="note">Upload the baseline first (Upload schedule).</p>`; return; }
+  const list = M.sortBy(rows, (a, b) => a.data_date - b.data_date); let r = list.find(x => x.id === chkPick) || list.find(x => x.kind === "baseline") || list[0]; chkPick = r.id;
+  box.innerHTML = `<p class="mute">Checking…</p>`; const sch = await loadSched(r); const pr = proj(); const ov = { ...(pr.ms_map || {}), __lead: pr.lead_map || {} };
+  const C = X.scheduleCheck(sch, S.settings, ov); const cnt = k => C.rows.filter(x => x.result === k).length;
+  const ms = sch.activities.filter(a => a.milestone); const scope = pr.scope_text || "";
+  box.innerHTML = `<p class="row"><label>Schedule <select id="ckpick">${list.map(x => `<option value="${E(x.id)}"${x.id === r.id ? " selected" : ""}>${KINDS[x.kind]} – ${M.fmtY(x.data_date)} – ${E(x.file_name)}</option>`).join("")}</select></label></p>
+  <p class="small mute">The baseline review criteria, the SOP / GU-484 milestone rules, the long-lead delivery benchmarks and the scope of work. Works on any stored schedule; use it on a new baseline or re-baseline before approval.</p>
+  <div class="kpis"><div><b class="${cnt("Fail") ? "late" : ""}">${cnt("Fail")}</b><span>Failed</span></div><div><b>${cnt("Warning")}</b><span>Warnings</span></div><div><b>${cnt("Pass")}</b><span>Passed</span></div><div><b>${C.sop.filter(x => x.result === "Red").length}</b><span>Milestones later than SOP</span></div></div>
+  <h3>Criteria</h3>` + table([["Area", x => E(x.group)], ["Check", x => `<b>${E(x.check)}</b>`], ["Rule", x => E(x.rule)], ["Found", x => x.count ?? "—", "n"], ["Out of", x => E(x.out_of) + (x.note ? ` <span class="small mute">(${E(x.note)})</span>` : "")], ["Result", x => pill(x.result)],
+    ["", x => x.count ? `<button type="button" class="lnk" data-det="${E(x.check)}">Show</button>` : ""]], C.rows) + `<div id="ckdet"></div>
+  <h3>SOP / GU-484 milestones</h3><p class="small mute">Target = anchor milestone in this schedule ± the rule (change the days in Thresholds). Earlier than the target = green, same day = amber, later = red. If a milestone is matched to the wrong activity, pick the right one: it is saved for this project.</p>` +
+    table([["Milestone", x => `<b>${E(x.label)}</b><div class="small mute">${E(x.rule)}</div>`], ["Activity", x => `<select data-msmap="${x.id}" aria-label="Activity for ${E(x.label)}"><option value="">— not in schedule —</option>${ms.map(a => `<option value="${E(a.code)}"${a.code === x.code ? " selected" : ""}>${E(a.code)} ${E(a.name.slice(0, 50))}</option>`).join("")}</select>`],
+      ["Target", x => fdy(x.target) + (x.holidays ? ` <span class="small mute">(+${x.holidays} hol.)</span>` : "")], ["Contractor", x => fdy(x.date)], ["Diff (d)", x => late(x.diff), "n"], ["", x => pill(x.result)]], C.sop) +
+  `<h3>Long-lead delivery times (PO to delivery on site)</h3><p class="small mute">Benchmark weeks from the equipment delivery list. Longer than the benchmark = red (ask to reduce); more than 4 weeks shorter = amber (confirm with the vendor quotation). Change the benchmark item if the match is wrong.</p>` +
+    (C.lead.length ? table([["Package", x => `<b>${E(x.package)}</b><div class="small mute">${E(x.po_code)} → ${E(x.site_code)}</div>`], ["PO", x => fdy(x.po)], ["On site", x => fdy(x.delivery)], ["Weeks", x => x.weeks ?? "—", "n"],
+      ["Benchmark", x => `<select data-lead="${E(x.key)}"><option value="">${x.auto && x.bench ? "Auto: " + E(x.bench) : "Auto"}</option><option value="-"${!x.auto && !x.bench ? " selected" : ""}>No benchmark</option>${X.BENCH.map(([n, w]) => `<option value="${E(n)}"${!x.auto && x.bench === n ? " selected" : ""}>${E(n)} (${w} w)</option>`).join("")}</select>`],
+      ["Bench. weeks", x => x.bench_weeks ?? "—", "n"], ["Diff (w)", x => late(x.diff), "n"], ["", x => pill(x.result)]], C.lead) : `<p class="note">No procurement packages with a PO and a delivery activity were found.</p>`) +
+  `<h3>Scope of work coverage</h3><p class="small mute">Paste the expected activities, one per line (for example the list Claude prepares from the scope paragraphs). Each line is matched with the activity names.</p>
+  <textarea id="scope" rows="6" style="width:100%;box-sizing:border-box;font:inherit;padding:8px;border:1px solid var(--line);border-radius:8px">${E(scope)}</textarea><div class="row"><button class="pri" type="button" id="scgo">Check scope</button></div><div id="scres"></div>
+  <h3>Report</h3><div class="row"><button class="pri" type="button" id="ckxls">Download Excel</button><button type="button" id="ckcopy">Copy comments for the contractor</button></div><p id="exmsg" class="small mute"></p>`;
+  const again = () => schedCheck(box, rows);
+  $("#ckpick").onchange = e => { chkPick = e.target.value; chkDet = ""; again(); };
+  const showDet = () => { const d = C.detail[chkDet] || []; if (!d.length) { $("#ckdet").innerHTML = ""; return; } const cols = Object.keys(d[0]);
+    $("#ckdet").innerHTML = `<h3>${E(chkDet)} (${d.length})</h3>` + table(cols.map(c => [c.replace(/_/g, " "), x => { const v = x[c]; return /^(start|finish)$/.test(c) && typeof v === "number" ? ft(v) : /^(date|target)$/.test(c) ? fdy(v) : E(v ?? ""); }]), d.slice(0, 300)) + (d.length > 300 ? `<p class="small mute">First 300; all are in the Excel file.</p>` : ""); };
+  box.querySelectorAll("[data-det]").forEach(b => b.onclick = () => { chkDet = b.dataset.det; showDet(); $("#ckdet").scrollIntoView({ behavior: "smooth" }); }); showDet();
+  box.querySelectorAll("[data-msmap]").forEach(s => s.onchange = async () => { if (await saveProj({ ms_map: { ...(pr.ms_map || {}), [s.dataset.msmap]: s.value } })) again(); });
+  box.querySelectorAll("[data-lead]").forEach(s => s.onchange = async () => { const m = { ...(pr.lead_map || {}) }; if (s.value) m[s.dataset.lead] = s.value; else delete m[s.dataset.lead]; if (await saveProj({ lead_map: m })) again(); });
+  const runScope = () => { const lines = $("#scope").value.split(/\n/); const res = X.scopeMatch(sch, lines); if (!res.length) { $("#scres").innerHTML = ""; return res; }
+    $("#scres").innerHTML = `<p><b>${res.filter(x => x.result === "Covered").length}</b> covered · <b>${res.filter(x => x.result === "Partly").length}</b> partly · <b class="${res.some(x => x.result === "Missing") ? "late" : ""}">${res.filter(x => x.result === "Missing").length}</b> missing</p>` +
+      table([["Scope item", x => E(x.item)], ["Result", x => pill(x.result)], ["Best matches in the schedule", x => x.matches.map(E).join("<br>") || "—"]], res); return res; };
+  $("#scgo").onclick = async () => { await saveProj({ scope_text: $("#scope").value }); runScope(); }; if (scope.trim()) runScope();
+  const comments = () => { const out = []; const det = C.detail;
+    C.rows.filter(x => x.result === "Fail" || x.result === "Warning").forEach(x => { const d = det[x.check] || []; const ex = d.slice(0, 5).map(y => y.code || (y.pred ? y.pred + "→" + y.succ : y.calendar || y.package || y.name)).filter(Boolean);
+      out.push(`${x.check}: ${x.count} found (rule: ${x.rule})${ex.length ? ", e.g. " + ex.join(", ") : ""}. Correct or justify.`); });
+    C.sop.filter(x => x.result === "Red").forEach(x => out.push(`${x.label} (${x.code}) is planned on ${fdy(x.date)}, ${x.diff} days after the target ${fdy(x.target)} (${x.rule}). Bring it forward.`));
+    C.sop.filter(x => x.result === "Missing").forEach(x => out.push(`${x.label} is not in the schedule. Add it (${x.rule || "key milestone"}).`));
+    C.lead.filter(x => x.result === "Red").forEach(x => out.push(`Reduce the delivery of ${x.package} to ${x.bench_weeks} weeks from PO (now ${x.weeks} weeks, benchmark: ${x.bench}).`));
+    const sc = $("#scope").value.trim() ? X.scopeMatch(sch, $("#scope").value.split(/\n/)).filter(x => x.result === "Missing") : []; sc.forEach(x => out.push(`The schedule does not show the scope item "${x.item}". Add the activities.`));
+    return out; };
+  $("#ckcopy").onclick = async () => { const t = `Comments on the schedule ${r.file_name} (data date ${M.fmtY(r.data_date)}) – ${pr.name}\n\n` + comments().map((c, j) => (j + 1) + ". " + c).join("\n");
+    try { await navigator.clipboard.writeText(t); $("#exmsg").textContent = "Copied " + comments().length + " comments."; } catch (e) { $("#exmsg").innerHTML = `<textarea rows="8" style="width:100%">${E(t)}</textarea>`; } };
+  $("#ckxls").onclick = () => saveOut(`Schedule check ${pr.name} ${M.iso(r.data_date)}.xlsx`, () => { const wb = XLSX.utils.book_new(); const add = (rs, n) => XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rs.length ? rs : [{ "": "none" }]), n);
+    add(C.rows.map(x => ({ Area: x.group, Check: x.check, Rule: x.rule, Found: x.count, "Out of": x.out_of, Result: x.result })), "Criteria");
+    add(C.sop.map(x => ({ Milestone: x.label, "Activity ID": x.code, Activity: x.name, Rule: x.rule, Target: fdy(x.target), "Holidays added": x.holidays, Contractor: fdy(x.date), "Diff (d)": x.diff, Result: x.result })), "SOP milestones");
+    add(C.lead.map(x => ({ Package: x.package, "PO activity": x.po_code, PO: fdy(x.po), "Delivery activity": x.site_code, "On site": fdy(x.delivery), Weeks: x.weeks, Benchmark: x.bench, "Benchmark weeks": x.bench_weeks, "Diff (w)": x.diff, Result: x.result })), "Long-lead");
+    if ($("#scope").value.trim()) add(X.scopeMatch(sch, $("#scope").value.split(/\n/)).map(x => ({ "Scope item": x.item, Result: x.result, "Best matches": x.matches.join(" | ") })), "Scope");
+    add(comments().map((c, j) => ({ No: j + 1, Comment: c, "Contractor response": "", Status: "Open" })), "Comments");
+    for (const [k, d] of Object.entries(C.detail)) if (d.length) add(d.map(y => { const o = {}; for (const c in y) o[c] = /^(start|finish)$/.test(c) && typeof y[c] === "number" ? ft(y[c]) : /^(date|target)$/.test(c) ? fdy(y[c]) : y[c]; return o; }), k.replace(/[\\\/?*\[\]:]/g, " ").slice(0, 31));
+    return new Uint8Array(XLSX.write(wb, { type: "array", bookType: "xlsx" })); });
+}
+// MPTR ↔ P6: link each MPTR material to the schedule's delivery activity (saved by Activity ID)
+async function schedLink(box, rows) {
+  const ups = M.sortBy(rows, (a, b) => a.data_date - b.data_date); const r = ups.filter(x => x.kind === "update").pop() || ups.pop();
+  if (!r) { box.innerHTML = `<p class="note">Upload a schedule first.</p>`; return; }
+  const h = S.reports.some(x => x.pid === S.pid) ? await history(S.pid) : []; if (!h.length) { box.innerHTML = `<p class="note">Upload an MPTR report for this project first (Projects & upload).</p>`; return; }
+  const a = h[h.length - 1].analysis; const sch = await loadSched(r); const pk = X.packages(sch); const pr = proj(); const link = pr.mptr_link || {};
+  const A = X.byCode(sch); const tok = s => new Set(String(s || "").toLowerCase().replace(/bs&w/g, "bsnw").replace(/on\s*[\/-]\s*off/g, "onoff").replace(/[^a-z0-9]+/g, " ").split(" ").filter(w => w.length > 2 && !["mr", "lli", "for", "the", "and", "sow", "mto"].includes(w)).map(w => w.replace(/s$/, "")));
+  const suggest = m => { const t = tok(m.description); let best = null; for (const p of pk) { const pt = tok(p.name); const hit = [...t].filter(w => pt.has(w)).length; const sc = hit / Math.max(1, Math.min(t.size, pt.size)), jac = hit / (t.size + pt.size - hit || 1); if (hit && sc >= 0.5 && (!best || jac > best.jac)) best = { p, jac }; } return best ? best.p.site.code : ""; };
+  const rowsL = a.mats.map(m => { const saved = link[m.material_key]; const code = saved !== undefined ? saved : suggest(m); const act = code ? A.get(code) : null; const sd = act ? (nn(act.finish) ? Math.floor(act.finish / 1440) : null) : null;
+    const diff = nn(sd) && nn(m.delivery_forecast) ? m.delivery_forecast - sd : null; const ros = nn(sd) && nn(m.required_on_site) ? sd - m.required_on_site : null;
+    return { m, code, saved: saved !== undefined, sd, diff, ros, res: !act ? "Not linked" : (diff > 7 || ros > 0) ? "Red" : diff < -7 ? "Amber" : "Green" }; });
+  const sites = pk.map(p => p.site);
+  box.innerHTML = `<p class="small mute">MPTR report ${M.fmtY(a.kpis.data_date)} against schedule ${E(r.file_name)} (data date ${M.fmtY(r.data_date)}). Each material is linked to its delivery-to-site activity. The links proposed from the names are marked "suggested": check them and press <b>Confirm links</b> once; they are then kept by Activity ID, even if the contractor renames the activity.</p>
+  <div class="kpis"><div><b>${rowsL.filter(x => x.code).length} / ${rowsL.length}</b><span>Materials linked</span></div><div><b class="${rowsL.some(x => x.res === "Red") ? "late" : ""}">${rowsL.filter(x => x.res === "Red").length}</b><span>MPTR later than the schedule, or schedule after ROS</span></div><div><b>${rowsL.filter(x => !x.saved && x.code).length}</b><span>Suggested, not yet confirmed</span></div></div>
+  <div class="row"><button class="pri" type="button" id="lkok">Confirm links</button></div>` +
+  table([["Material", x => `<b>${E(x.m.sl_no)}</b> ${E(x.m.description)}`], ["Delivery activity in P6", x => `<select data-lk="${E(x.m.material_key)}"><option value="">— not linked —</option>${sites.map(s => `<option value="${E(s.code)}"${s.code === x.code ? " selected" : ""}>${E(s.code)} ${E(s.name.slice(0, 55))}</option>`).join("")}</select>${x.code && !x.saved ? ` <span class="small mute">suggested</span>` : ""}`],
+    ["P6 on site", x => fdy(x.sd)], ["MPTR contractor ROS", x => fdy(x.m.delivery_forecast)], ["MPTR vs P6 (d)", x => late(x.diff), "n"], ["Required on site", x => fdy(x.m.required_on_site)], ["P6 vs required (d)", x => late(x.ros), "n"], ["", x => pill(x.res === "Not linked" ? "Not checked" : x.res).replace("Not checked", "Not linked")]], rowsL) +
+  `<p class="small mute">Red: the MPTR forecast is more than 7 days later than the schedule (the schedule is optimistic), or the schedule delivers after the Required On Site date. Amber: the MPTR is more than 7 days earlier than the schedule.</p>`;
+  box.querySelectorAll("[data-lk]").forEach(s => s.onchange = async () => { if (await saveProj({ mptr_link: { ...(pr.mptr_link || {}), [s.dataset.lk]: s.value } })) schedLink(box, rows); });
+  $("#lkok").onclick = async () => { const m = { ...(pr.mptr_link || {}) }; rowsL.forEach(x => { if (m[x.m.material_key] === undefined) m[x.m.material_key] = x.code; }); if (await saveProj({ mptr_link: m })) schedLink(box, rows); };
+}
 const DEF_TXT = x => [["RAG (milestones and completion)", `Green = on or before the active baseline; Amber = ${x.settings.xer_amber_days}–${x.settings.xer_red_days} d later; Red = more than ${x.settings.xer_red_days} d later. Overall = rating of the completion milestone.`],
   ["Active baseline", "The latest approved re-baseline in force on the update's data date (else the original baseline)."], ["Days", "Date differences are calendar days (positive = later). Float and durations are working days of each activity's calendar."],
   ["Critical", "The schedule's own definition: " + x.current.meta.critical_rule + "."], ["Float erosion", `Total float reduced by ${x.settings.xer_float_drop_days} working days or more since last month.`],
